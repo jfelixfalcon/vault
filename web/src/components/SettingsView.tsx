@@ -10,6 +10,7 @@ import {
   Package,
   Download,
   Lock,
+  Smartphone,
 } from 'lucide-react';
 import { api, formatBytes, formatRelativeTime } from '../api';
 import { EVLT_CIPHER_SUITE } from '../crypto/evlt';
@@ -350,6 +351,32 @@ export function SettingsView({ info, user, hasYubiKeys, onUpdated }: SettingsVie
               </div>
             )}
           </div>
+
+          {info.android_apk_available && (
+            <div className="pt-3 border-t border-slate-100 dark:border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="p-2 rounded-xl bg-indigo-50 dark:bg-neutral-800 text-indigo-600 dark:text-neutral-200 mt-0.5">
+                  <Smartphone className="w-4 h-4" />
+                </span>
+                <div>
+                  <div className="text-xs font-semibold text-slate-900 dark:text-neutral-100">
+                    Vault for Android (Native Kotlin + YubiKey NFC/USB-C)
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-neutral-400 mt-0.5">
+                    Includes direct YubiKey CTAP2 PRF over NFC &amp; USB-C, Camera QR Recovery Kit scanner, FLAG_SECURE screenshot protection, and 100% offline .evlt decryption.
+                  </p>
+                </div>
+              </div>
+              <a
+                href="/downloads/android/vault-android.apk"
+                download="vault-android.apk"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-neutral-100 dark:hover:bg-white text-white dark:text-neutral-950 text-xs font-medium shrink-0 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download vault-android.apk
+              </a>
+            </div>
+          )}
 
           {info.available_cli_binaries && info.available_cli_binaries.length > 0 && (
             <div className="pt-2 space-y-2">

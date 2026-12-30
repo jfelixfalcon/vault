@@ -58,6 +58,22 @@ Prebuilt `vault-cli` binaries for Linux, macOS, and Windows are compiled by `mak
 ./dist/vault-cli encrypt --in /mnt/usb-drive --out cold-backup.evlt --label "USB Cold Backup"
 ```
 
+## Vault for Android (`android/`)
+
+A native Kotlin + Jetpack Compose Android app (`com.emicolabs.vault`) matching the Truster / Vault Light, System, and Dark theme:
+
+- **Direct Hardware YubiKey over NFC & USB-C** (`YubiKit 3.0.1` FIDO2 CTAP2 + WebAuthn Level 3 `prf`): works on private LAN servers and 100% offline in airplane mode without Google Play Services cloud Digital Asset Links, interoperable with YubiKeys enrolled on desktop Chrome.
+- **Byte-for-Byte Compatible `EVLT v1` + `EVPK v1` Streaming Crypto**: encrypt phone folders, USB-C OTG flash drives, or files locally before upload, save `.evlt` archives to phone/USB storage, or decrypt any `.evlt` completely offline.
+- **Local Camera QR Scanner & Android Print Support**: scan your Printed Fallback Recovery Kit QR code on-device (CameraX + ZXing, zero cloud telemetry) and print new Recovery Kits directly via Android PrintManager.
+- **Mobile Hardening**: `FLAG_SECURE` screenshot/recording block, zero cloud backups (`allowBackup=false`), background auto-lock VMK RAM zeroization, and custom SHA-256 TLS certificate pinning for private Root CA servers.
+
+```bash
+# Build & test the Android APK using Docker (no local Android SDK required)
+make android
+```
+
+Once built, deploying via `./deploy/deploy-pi.sh` automatically hosts `vault-android.apk` in **Settings → Vault for Android** on your Vault server for one-tap installation on your phone.
+
 ## Running Tests
 
 ```bash

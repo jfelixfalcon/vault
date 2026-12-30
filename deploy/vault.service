@@ -13,6 +13,7 @@ ExecStart=/usr/local/bin/vault-server \
   --data-dir /var/lib/vault \
   --storage-dir /var/lib/vault/storage \
   --cli-dir /var/lib/vault/cli \
+  --android-dir /var/lib/vault/android \
   --server-url https://vault.emicolabs.com \
   --rp-id vault.emicolabs.com \
   --rp-origin https://vault.emicolabs.com \

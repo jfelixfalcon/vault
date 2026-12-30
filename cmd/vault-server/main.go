@@ -26,6 +26,7 @@ func main() {
 	dataDir := flag.String("data-dir", envOr("VAULT_DATA_DIR", "./data"), "Directory for SQLite DB, TLS certs, and encrypted .evlt storage")
 	storageDir := flag.String("storage-dir", envOr("VAULT_STORAGE_DIR", ""), "Directory for encrypted .evlt containers (defaults to <data-dir>/storage)")
 	cliDir := flag.String("cli-dir", envOr("VAULT_CLI_DIR", "./dist/cli"), "Directory containing prebuilt offline vault-cli binaries")
+	androidDir := flag.String("android-dir", envOr("VAULT_ANDROID_DIR", "./dist/android"), "Directory containing native vault-android.apk")
 	serverURL := flag.String("server-url", envOr("VAULT_SERVER_URL", ""), "Public URL advertised for this Vault instance (e.g. https://vault.example.com)")
 	rpID := flag.String("rp-id", envOr("VAULT_RP_ID", ""), "WebAuthn Relying Party ID (defaults to hostname, e.g. localhost or vault.example.com)")
 	rpOrigin := flag.String("rp-origin", envOr("VAULT_RP_ORIGIN", ""), "WebAuthn Relying Party Origin (e.g. https://vault.example.com)")
@@ -109,6 +110,7 @@ func main() {
 		RPOrigin:       strings.TrimSpace(*rpOrigin),
 		StorageDir:     effStorageDir,
 		CLIDir:         *cliDir,
+		AndroidDir:     *androidDir,
 		WebFS:          webFS,
 	})
 	if err != nil {

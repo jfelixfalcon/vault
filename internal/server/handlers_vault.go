@@ -39,6 +39,7 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request, _, _ s
 		DefaultChunkSize:     s.store.GetIntSetting("default_chunk_size", evlt.DefaultChunkSize),
 		RequireYubiKeyLogin:  s.store.GetBoolSetting("require_yubikey_login", false),
 		AvailableCLIBinaries: s.availableCLIBinaries(),
+		AndroidAPKAvailable:  s.androidAPKAvailable(),
 	})
 }
 

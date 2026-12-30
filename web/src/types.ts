@@ -157,4 +157,5 @@ export interface ServerInfo {
   default_chunk_size: number;
   require_yubikey_login: boolean;
   available_cli_binaries: string[];
+  android_apk_available?: boolean;
 }

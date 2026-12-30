@@ -4,6 +4,14 @@
 !/web/dist/.gitkeep
 /web/node_modules/
 /web/tsconfig.tsbuildinfo
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/.android-keystore/
+*.jks
+*.keystore
+*.apk
 
 # Local runtime data & encrypted storage
 /data/

@@ -148,4 +148,5 @@ type ServerInfo struct {
 	DefaultChunkSize     int      `json:"default_chunk_size"`
 	RequireYubiKeyLogin  bool     `json:"require_yubikey_login"`
 	AvailableCLIBinaries []string `json:"available_cli_binaries"`
+	AndroidAPKAvailable  bool     `json:"android_apk_available"`
 }

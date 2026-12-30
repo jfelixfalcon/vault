@@ -55,9 +55,12 @@ echo "==> Cross-compiling standalone offline vault-cli binaries..."
 make cli
 
 echo "==> Uploading binaries and deployment configs to ${TARGET}..."
-ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p /tmp/vault-deploy/cli"
+ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p /tmp/vault-deploy/cli /tmp/vault-deploy/android"
 scp "${SSH_OPTS[@]}" "$SERVER_BIN" "${TARGET}:/tmp/vault-deploy/vault-server"
 scp "${SSH_OPTS[@]}" dist/cli/vault-cli-* "${TARGET}:/tmp/vault-deploy/cli/"
+if [[ -f dist/android/vault-android.apk ]]; then
+  scp "${SSH_OPTS[@]}" dist/android/vault-android.apk "${TARGET}:/tmp/vault-deploy/android/vault-android.apk"
+fi
 scp "${SSH_OPTS[@]}" deploy/vault.service "${TARGET}:/tmp/vault-deploy/vault.service"
 scp "${SSH_OPTS[@]}" deploy/nginx-vault.conf "${TARGET}:/tmp/vault-deploy/nginx-vault.conf"
 
@@ -74,12 +77,15 @@ if ! id -u vault >/dev/null 2>&1; then
   sudo useradd --system --home-dir /var/lib/vault --shell /usr/sbin/nologin vault
 fi
 
-sudo mkdir -p /var/lib/vault/storage /var/lib/vault/cli /var/lib/vault/tls /etc/vault
+sudo mkdir -p /var/lib/vault/storage /var/lib/vault/cli /var/lib/vault/android /var/lib/vault/tls /etc/vault
 sudo install -m 0755 /tmp/vault-deploy/vault-server /usr/local/bin/vault-server
 sudo install -m 0755 /tmp/vault-deploy/cli/vault-cli-* /var/lib/vault/cli/
+if [[ -f /tmp/vault-deploy/android/vault-android.apk ]]; then
+  sudo install -m 0644 /tmp/vault-deploy/android/vault-android.apk /var/lib/vault/android/vault-android.apk
+fi
 
 # Issue an ECDSA P-256 TLS certificate signed by Truster Internal Root CA if present (trusted across fleet!)
-if [[ ! -f /var/lib/vault/tls/server.crt ]] && sudo test -f /var/lib/truster/tls/ca.crt && sudo test -f /var/lib/truster/tls/ca.key; then
+if ! sudo test -f /var/lib/vault/tls/server.crt && sudo test -f /var/lib/truster/tls/ca.crt && sudo test -f /var/lib/truster/tls/ca.key; then
   echo "==> Signing TLS certificate for ${DOMAIN} with Truster Internal Root CA..."
   TMP_TLS="$(mktemp -d)"
   trap 'rm -rf "$TMP_TLS"' EXIT

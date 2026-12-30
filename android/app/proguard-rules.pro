@@ -1,0 +1,2 @@
+-keep class com.emicolabs.vault.** { *; }
+-keep class com.yubico.yubikit.** { *; }

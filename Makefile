@@ -3,7 +3,7 @@ LDFLAGS := -s -w -X main.Version=$(VERSION)
 DIST := dist
 CLI_DIR := $(DIST)/cli
 
-.PHONY: all web server server-arm64 server-armv7 cli test test-web clean deploy-pi
+.PHONY: all web server server-arm64 server-armv7 cli android test test-web clean deploy-pi
 
 all: web server cli
 
@@ -32,6 +32,14 @@ cli:
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -ldflags="$(LDFLAGS)" -o $(CLI_DIR)/vault-cli-darwin-arm64      ./cmd/vault-cli
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o $(CLI_DIR)/vault-cli-darwin-amd64      ./cmd/vault-cli
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o $(CLI_DIR)/vault-cli-windows-amd64.exe ./cmd/vault-cli
+
+android:
+	docker build -t vault-android-builder -f android/Dockerfile.build android
+	mkdir -p $(DIST)/android /tmp/vault-gradle-cache
+	docker run --rm -u $$(id -u):$$(id -g) -e GRADLE_USER_HOME=/gradle-cache -e HOME=/tmp \
+	  -v $$(pwd)/android:/workspace -v /tmp/vault-gradle-cache:/gradle-cache \
+	  vault-android-builder gradle --no-daemon testDebugUnitTest assembleDebug
+	cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/android/vault-android.apk
 
 test:
 	go test -race -v ./...

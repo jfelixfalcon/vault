@@ -35,6 +35,7 @@ type Config struct {
 	RPOrigin       string
 	StorageDir     string
 	CLIDir         string
+	AndroidDir     string
 	WebFS          fs.FS
 }
 
@@ -171,8 +172,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/archives/{id}/reseal", s.requireAdmin(s.handleArchiveReseal))
 	s.mux.HandleFunc("DELETE /api/v1/archives/{id}", s.requireAdmin(s.handleArchiveShred))
 
-	// Offline vault-cli binaries download
+	// Offline vault-cli binaries & Android APK downloads
 	s.mux.HandleFunc("GET /downloads/cli/{filename}", s.requireAdmin(s.handleDownloadCLI))
+	s.mux.HandleFunc("GET /downloads/android/vault-android.apk", s.requireAdmin(s.handleDownloadAndroidAPK))
 
 	// Embedded Web UI SPA
 	if s.cfg.WebFS != nil {
@@ -362,6 +364,34 @@ func (s *Server) handleDownloadCLI(w http.ResponseWriter, r *http.Request, _, us
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeFile(w, r, full)
+}
+
+func (s *Server) androidAPKPath() string {
+	if s.cfg.AndroidDir == "" {
+		return ""
+	}
+	return filepath.Join(s.cfg.AndroidDir, "vault-android.apk")
+}
+
+func (s *Server) androidAPKAvailable() bool {
+	p := s.androidAPKPath()
+	if p == "" {
+		return false
+	}
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir()
+}
+
+func (s *Server) handleDownloadAndroidAPK(w http.ResponseWriter, r *http.Request, _, username string) {
+	p := s.androidAPKPath()
+	if !s.androidAPKAvailable() {
+		writeError(w, http.StatusNotFound, "Android APK is not installed on this server")
+		return
+	}
+	s.store.LogAudit(username, "android.apk_downloaded", "mobile", "vault-android.apk", "vault-android.apk", "Downloaded native Android APK", clientIP(r))
+	w.Header().Set("Content-Disposition", `attachment; filename="vault-android.apk"`)
+	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+	http.ServeFile(w, r, p)
 }
 
 func (s *Server) spaHandler(webFS fs.FS) http.Handler {
