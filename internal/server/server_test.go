@@ -2,12 +2,19 @@ package server
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +24,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/crypto/hkdf"
 
 	"vault/internal/evlt"
 	"vault/internal/store"
@@ -310,5 +318,341 @@ func TestEndToEndZeroKnowledgeArchiveLifecycle(t *testing.T) {
 	_ = json.Unmarshal(auditRR.Body.Bytes(), &chain)
 	if !chain.Valid || chain.TotalEvents < 5 {
 		t.Fatalf("unexpected audit chain status: %+v", chain)
+	}
+}
+
+func TestAndroidDeviceKeyEnrollAssertAndRemoteECDHUnlock(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	// 1. Setup admin & initialize vault
+	rr := doJSON(t, h, http.MethodPost, "/api/v1/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "SuperSecurePassword123!",
+	}, nil)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("setup failed (%d): %s", rr.Code, rr.Body.String())
+	}
+	cookies := rr.Result().Cookies()
+
+	vaultID := uuid.NewString()
+	vmk := make([]byte, 32)
+	_, _ = rand.Read(vmk)
+	rawRK, _, _, err := evlt.GenerateRecoveryKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rkSlot, err := evlt.CreateRecoveryKeySlot(vmk, rawRK, vaultID, uuid.NewString(), "Fallback Key", evlt.MinPBKDF2Iterations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCT, checkIV, err := evlt.ComputeVMKCheck(vmk, vaultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr := doJSON(t, h, http.MethodPost, "/api/v1/vault/initialize", map[string]any{
+		"vault_id":          vaultID,
+		"vmk_check_b64":     checkCT,
+		"vmk_check_iv_b64":  checkIV,
+		"recovery_slot":     rkSlot,
+		"recovery_verified": true,
+	}, cookies); rr.Code != http.StatusCreated {
+		t.Fatalf("vault init failed (%d): %s", rr.Code, rr.Body.String())
+	}
+
+	// 2. Simulate Android Keystore hardware ECDSA P-256 signing key + sealed 32-byte DKS
+	devSignPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devPubDER, err := x509.MarshalPKIXPublicKey(&devSignPriv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devPubSPKI := base64.StdEncoding.EncodeToString(devPubDER)
+
+	signWithDevice := func(msg string) string {
+		digest := sha256.Sum256([]byte(msg))
+		sig, err := ecdsa.SignASN1(rand.Reader, devSignPriv, digest[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(sig)
+	}
+
+	// Enroll begin
+	ebRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/enroll/begin", nil, cookies)
+	if ebRR.Code != http.StatusOK {
+		t.Fatalf("enroll begin failed (%d): %s", ebRR.Code, ebRR.Body.String())
+	}
+	var enrollBegin struct {
+		ChallengeID  string `json:"challenge_id"`
+		ChallengeB64 string `json:"challenge_b64"`
+	}
+	_ = json.Unmarshal(ebRR.Body.Bytes(), &enrollBegin)
+
+	// Derive KEK from random 32-byte DKS using HKDF-SHA256 & wrap VMK
+	slotID := uuid.NewString()
+	dks := make([]byte, 32)
+	kdfSalt := make([]byte, 32)
+	wrapIV := make([]byte, evlt.GCMNonceSize)
+	_, _ = rand.Read(dks)
+	_, _ = rand.Read(kdfSalt)
+	_, _ = rand.Read(wrapIV)
+
+	kek := make([]byte, 32)
+	if _, err := io.ReadFull(hkdf.New(sha256.New, dks, kdfSalt, []byte("evlt-v1-android-device-kek")), kek); err != nil {
+		t.Fatal(err)
+	}
+	blk, err := aes.NewCipher(kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(blk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slotAAD := []byte(fmt.Sprintf("evlt-v1-slot:%s:%s:%s", vaultID, slotID, evlt.SlotTypeAndroidDeviceKey))
+	wrappedVMK := gcm.Seal(nil, wrapIV, vmk, slotAAD)
+	wrappedVMKB64 := base64.StdEncoding.EncodeToString(wrappedVMK)
+
+	androidSlot := evlt.KeySlot{
+		SlotID:        slotID,
+		SlotType:      evlt.SlotTypeAndroidDeviceKey,
+		Label:         "Pixel 9 Pro",
+		KDF:           evlt.KDFHKDFSHA256,
+		KDFSaltB64:    base64.StdEncoding.EncodeToString(kdfSalt),
+		WrappedVMKB64: wrappedVMKB64,
+		WrapIVB64:     base64.StdEncoding.EncodeToString(wrapIV),
+	}
+	proofMsg := fmt.Sprintf("evlt-v1-device-enroll:%s:%s:%s", enrollBegin.ChallengeB64, slotID, wrappedVMKB64)
+
+	// Enroll finish
+	efRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/enroll/finish", map[string]any{
+		"challenge_id":     enrollBegin.ChallengeID,
+		"label":            "Pixel 9 Pro",
+		"device_model":     "Google Pixel 9 Pro",
+		"strongbox_backed": true,
+		"pub_key_spki_b64": devPubSPKI,
+		"signature_b64":    signWithDevice(proofMsg),
+		"key_slot":         androidSlot,
+	}, cookies)
+	if efRR.Code != http.StatusCreated {
+		t.Fatalf("enroll finish failed (%d): %s", efRR.Code, efRR.Body.String())
+	}
+
+	// Verify dashboard reports active_android_keys = 1
+	dashRR := doJSON(t, h, http.MethodGet, "/api/v1/dashboard", nil, cookies)
+	if dashRR.Code != http.StatusOK {
+		t.Fatalf("dashboard failed: %d", dashRR.Code)
+	}
+	var dash struct {
+		ActiveAndroidKeys int `json:"active_android_keys"`
+	}
+	_ = json.Unmarshal(dashRR.Body.Bytes(), &dash)
+	if dash.ActiveAndroidKeys != 1 {
+		t.Fatalf("expected active_android_keys=1, got %d", dash.ActiveAndroidKeys)
+	}
+
+	// 3. Test Android local unlock assertion (reject forged sig, accept valid sig)
+	abRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/assert/begin", map[string]string{
+		"slot_id": slotID,
+	}, cookies)
+	if abRR.Code != http.StatusOK {
+		t.Fatalf("assert begin failed (%d): %s", abRR.Code, abRR.Body.String())
+	}
+	var assertBegin struct {
+		ChallengeID  string `json:"challenge_id"`
+		ChallengeB64 string `json:"challenge_b64"`
+	}
+	_ = json.Unmarshal(abRR.Body.Bytes(), &assertBegin)
+
+	badAssertRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/assert/finish", map[string]string{
+		"challenge_id":  assertBegin.ChallengeID,
+		"slot_id":       slotID,
+		"signature_b64": signWithDevice("wrong-message"),
+	}, cookies)
+	if badAssertRR.Code != http.StatusUnauthorized {
+		t.Fatalf("expected bad signature 401, got %d: %s", badAssertRR.Code, badAssertRR.Body.String())
+	}
+
+	// Fresh challenge for valid assertion
+	abRR2 := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/assert/begin", map[string]string{
+		"slot_id": slotID,
+	}, cookies)
+	_ = json.Unmarshal(abRR2.Body.Bytes(), &assertBegin)
+	assertMsg := fmt.Sprintf("evlt-v1-device-assert:%s:%s", assertBegin.ChallengeB64, slotID)
+	afRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/assert/finish", map[string]string{
+		"challenge_id":  assertBegin.ChallengeID,
+		"slot_id":       slotID,
+		"signature_b64": signWithDevice(assertMsg),
+	}, cookies)
+	if afRR.Code != http.StatusOK {
+		t.Fatalf("valid assert finish failed (%d): %s", afRR.Code, afRR.Body.String())
+	}
+
+	// 4. Test Zero-Knowledge E2EE Remote Desktop Unlock (ephemeral ECDH P-256 + HKDF-SHA256 + AES-256-GCM + ECDSA sig)
+	desktopPriv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktopPubDER, err := x509.MarshalPKIXPublicKey(desktopPriv.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktopPubSPKI := base64.StdEncoding.EncodeToString(desktopPubDER)
+
+	reqRR := doJSON(t, h, http.MethodPost, "/api/v1/device-unlock/request", map[string]string{
+		"desktop_pub_spki_b64": desktopPubSPKI,
+		"client_label":         "Chrome on Linux",
+	}, cookies)
+	if reqRR.Code != http.StatusCreated {
+		t.Fatalf("remote unlock create failed (%d): %s", reqRR.Code, reqRR.Body.String())
+	}
+	var createResp struct {
+		RequestID        string `json:"request_id"`
+		ChallengeB64     string `json:"challenge_b64"`
+		VerificationCode string `json:"verification_code"`
+	}
+	_ = json.Unmarshal(reqRR.Body.Bytes(), &createResp)
+	if len(createResp.VerificationCode) != 7 {
+		t.Fatalf("expected XXX-YYY SAS code, got %q", createResp.VerificationCode)
+	}
+
+	// Phone lists pending unlock requests
+	pendRR := doJSON(t, h, http.MethodGet, "/api/v1/device-unlock/pending", nil, cookies)
+	if pendRR.Code != http.StatusOK {
+		t.Fatalf("pending list failed (%d): %s", pendRR.Code, pendRR.Body.String())
+	}
+	var pendResp struct {
+		Requests []struct {
+			RequestID        string `json:"request_id"`
+			ChallengeB64     string `json:"challenge_b64"`
+			DesktopPubSPKI   string `json:"desktop_pub_spki_b64"`
+			VerificationCode string `json:"verification_code"`
+		} `json:"requests"`
+	}
+	_ = json.Unmarshal(pendRR.Body.Bytes(), &pendResp)
+	if len(pendResp.Requests) != 1 || pendResp.Requests[0].RequestID != createResp.RequestID {
+		t.Fatalf("unexpected pending requests: %+v", pendResp.Requests)
+	}
+
+	// Phone generates ephemeral ECDH P-256 key, computes shared secret, wraps VMK with HKDF + AES-GCM, signs with hardware ECDSA
+	phonePriv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phonePubDER, err := x509.MarshalPKIXPublicKey(phonePriv.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	phonePubSPKI := base64.StdEncoding.EncodeToString(phonePubDER)
+
+	parsedDesktopPubAny, err := x509.ParsePKIXPublicKey(desktopPubDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktopECDHPub, err := parsedDesktopPubAny.(*ecdsa.PublicKey).ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoneShared, err := phonePriv.ECDH(desktopECDHPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transportKey := make([]byte, 32)
+	if _, err := io.ReadFull(hkdf.New(sha256.New, phoneShared, []byte(createResp.ChallengeB64), []byte("evlt-v1-phone-unlock-v1")), transportKey); err != nil {
+		t.Fatal(err)
+	}
+	tBlk, _ := aes.NewCipher(transportKey)
+	tGCM, _ := cipher.NewGCM(tBlk)
+	tIV := make([]byte, evlt.GCMNonceSize)
+	_, _ = rand.Read(tIV)
+	tAAD := []byte(fmt.Sprintf("evlt-v1-phone-unlock:%s:%s", createResp.RequestID, slotID))
+	encVMK := tGCM.Seal(nil, tIV, vmk, tAAD)
+	encVMKB64 := base64.StdEncoding.EncodeToString(encVMK)
+	tIVB64 := base64.StdEncoding.EncodeToString(tIV)
+
+	approveSignedPayload := fmt.Sprintf("evlt-v1-remote-approve:%s:%s:%s:%s:%s:%s",
+		createResp.RequestID, createResp.ChallengeB64, desktopPubSPKI, phonePubSPKI, encVMKB64, tIVB64)
+	appRR := doJSON(t, h, http.MethodPost, "/api/v1/device-unlock/"+createResp.RequestID+"/approve", map[string]string{
+		"slot_id":              slotID,
+		"device_signature_b64": signWithDevice(approveSignedPayload),
+		"phone_pub_spki_b64":   phonePubSPKI,
+		"encrypted_vmk_b64":    encVMKB64,
+		"iv_b64":               tIVB64,
+	}, cookies)
+	if appRR.Code != http.StatusOK {
+		t.Fatalf("remote unlock approve failed (%d): %s", appRR.Code, appRR.Body.String())
+	}
+
+	// Desktop claims single-use encrypted VMK payload & decrypts with its ephemeral private key
+	claimRR := doJSON(t, h, http.MethodGet, "/api/v1/device-unlock/"+createResp.RequestID+"?claim=1", nil, cookies)
+	if claimRR.Code != http.StatusOK {
+		t.Fatalf("claim failed (%d): %s", claimRR.Code, claimRR.Body.String())
+	}
+	var claimResp struct {
+		Status          string `json:"status"`
+		SlotID          string `json:"slot_id"`
+		PhonePubSPKI    string `json:"phone_pub_spki_b64"`
+		EncryptedVMKB64 string `json:"encrypted_vmk_b64"`
+		IVB64           string `json:"iv_b64"`
+	}
+	_ = json.Unmarshal(claimRR.Body.Bytes(), &claimResp)
+	if claimResp.Status != "approved" || claimResp.SlotID != slotID {
+		t.Fatalf("unexpected claim response: %+v", claimResp)
+	}
+
+	// Second claim MUST fail 404 (single-use wiped from server RAM)
+	replayRR := doJSON(t, h, http.MethodGet, "/api/v1/device-unlock/"+createResp.RequestID+"?claim=1", nil, cookies)
+	if replayRR.Code != http.StatusNotFound {
+		t.Fatalf("expected single-use replay to 404, got %d", replayRR.Code)
+	}
+
+	// Desktop ECDH decrypts VMK and confirms exact byte-for-byte match
+	rawPhoneDER, _ := base64.StdEncoding.DecodeString(claimResp.PhonePubSPKI)
+	parsedPhoneAny, _ := x509.ParsePKIXPublicKey(rawPhoneDER)
+	phoneECDHPub, _ := parsedPhoneAny.(*ecdsa.PublicKey).ECDH()
+	desktopShared, err := desktopPriv.ECDH(phoneECDHPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dTransportKey := make([]byte, 32)
+	_, _ = io.ReadFull(hkdf.New(sha256.New, desktopShared, []byte(createResp.ChallengeB64), []byte("evlt-v1-phone-unlock-v1")), dTransportKey)
+	dBlk, _ := aes.NewCipher(dTransportKey)
+	dGCM, _ := cipher.NewGCM(dBlk)
+	ctBytes, _ := base64.StdEncoding.DecodeString(claimResp.EncryptedVMKB64)
+	ivBytes, _ := base64.StdEncoding.DecodeString(claimResp.IVB64)
+	recoveredVMK, err := dGCM.Open(nil, ivBytes, ctBytes, []byte(fmt.Sprintf("evlt-v1-phone-unlock:%s:%s", createResp.RequestID, claimResp.SlotID)))
+	if err != nil {
+		t.Fatalf("desktop ECDH VMK decrypt failed: %v", err)
+	}
+	if !bytes.Equal(recoveredVMK, vmk) {
+		t.Fatalf("recovered VMK does not match original VMK")
+	}
+
+	// 5. Test Deny flow
+	reqRR2 := doJSON(t, h, http.MethodPost, "/api/v1/device-unlock/request", map[string]string{
+		"desktop_pub_spki_b64": desktopPubSPKI,
+		"client_label":         "Suspicious Browser",
+	}, cookies)
+	var createResp2 struct {
+		RequestID string `json:"request_id"`
+	}
+	_ = json.Unmarshal(reqRR2.Body.Bytes(), &createResp2)
+	if denyRR := doJSON(t, h, http.MethodPost, "/api/v1/device-unlock/"+createResp2.RequestID+"/deny", nil, cookies); denyRR.Code != http.StatusOK {
+		t.Fatalf("deny failed (%d): %s", denyRR.Code, denyRR.Body.String())
+	}
+	claimDeny := doJSON(t, h, http.MethodGet, "/api/v1/device-unlock/"+createResp2.RequestID+"?claim=1", nil, cookies)
+	if claimDeny.Code != http.StatusOK || !bytes.Contains(claimDeny.Body.Bytes(), []byte(`"denied"`)) {
+		t.Fatalf("expected denied status, got %d: %s", claimDeny.Code, claimDeny.Body.String())
+	}
+
+	// 6. Test Revocation disables Android device key immediately
+	if revRR := doJSON(t, h, http.MethodDelete, "/api/v1/vault/key-slots/"+slotID, nil, cookies); revRR.Code != http.StatusOK {
+		t.Fatalf("revoke failed (%d): %s", revRR.Code, revRR.Body.String())
+	}
+	if afterRevRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/assert/begin", map[string]string{"slot_id": slotID}, cookies); afterRevRR.Code != http.StatusNotFound {
+		t.Fatalf("expected revoked key assert to fail 404, got %d", afterRevRR.Code)
 	}
 }

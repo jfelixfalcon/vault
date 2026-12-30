@@ -212,4 +212,75 @@ class EvltCryptoTest {
             enc.close()
         }
     }
+
+    @Test
+    fun androidDeviceKeySlotAndRemoteEcdhRoundTrip() {
+        val vaultId = "44444444-5555-4666-8777-888888888888"
+        val slotId = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
+        val vmk = EvltCrypto.randomBytes(32)
+        val dks = EvltCrypto.randomBytes(32)
+        val kdfSalt = EvltCrypto.randomBytes(32)
+
+        // 1. Verify android_device_key KEK derivation & slot wrap/unwrap
+        val kek = EvltCrypto.deriveAndroidDeviceKek(dks, kdfSalt)
+        val (wrappedVmkB64, wrapIvB64) = EvltCrypto.wrapVmkWithKek(
+            vmk, kek, vaultId, slotId, EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY
+        )
+        val slot = KeySlot(
+            slotId = slotId,
+            slotType = EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY,
+            label = "Pixel 9 Pro",
+            keyFingerprint = "ABCDEF0123456789",
+            credentialIdB64 = slotId,
+            kdf = EvltConstants.KDF_HKDF_SHA256,
+            kdfSaltB64 = b64Encode(kdfSalt),
+            wrappedVmkB64 = wrappedVmkB64,
+            wrapIvB64 = wrapIvB64,
+        )
+        slot.validate()
+        val unwrapped = EvltCrypto.unwrapVmkWithKek(slot, kek, vaultId)
+        assertArrayEquals(vmk, unwrapped)
+
+        // 2. Verify ephemeral ECDH P-256 + HKDF-SHA256 + AES-256-GCM remote desktop handoff
+        val kpg = java.security.KeyPairGenerator.getInstance("EC")
+        kpg.initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        val desktopPair = kpg.generateKeyPair()
+        val desktopPubSpki = b64Encode(desktopPair.public.encoded)
+        val challengeB64 = b64Encode(EvltCrypto.randomBytes(32))
+        val requestId = "req-test-12345"
+
+        val sealed = EvltCrypto.encryptVmkForRemoteDesktop(
+            vmk = vmk,
+            desktopPubSpkiB64 = desktopPubSpki,
+            challengeB64 = challengeB64,
+            requestId = requestId,
+            slotId = slotId,
+        )
+        val recovered = EvltCrypto.decryptVmkFromRemotePhone(
+            desktopPrivateKey = desktopPair.private,
+            phonePubSpkiB64 = sealed.phonePubSpkiB64,
+            challengeB64 = challengeB64,
+            requestId = requestId,
+            slotId = slotId,
+            encryptedVmkB64 = sealed.encryptedVmkB64,
+            ivB64 = sealed.ivB64,
+        )
+        assertArrayEquals(vmk, recovered)
+
+        // 3. Wrong requestId AAD MUST fail authentication
+        try {
+            EvltCrypto.decryptVmkFromRemotePhone(
+                desktopPrivateKey = desktopPair.private,
+                phonePubSpkiB64 = sealed.phonePubSpkiB64,
+                challengeB64 = challengeB64,
+                requestId = "wrong-request-id",
+                slotId = slotId,
+                encryptedVmkB64 = sealed.encryptedVmkB64,
+                ivB64 = sealed.ivB64,
+            )
+            fail("Expected AES-GCM AAD authentication failure")
+        } catch (_: SecurityException) {
+            // expected
+        }
+    }
 }

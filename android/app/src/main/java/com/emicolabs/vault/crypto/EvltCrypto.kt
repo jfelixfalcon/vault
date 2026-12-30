@@ -10,12 +10,24 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+
+data class RemoteUnlockCipherPayload(
+    val phonePubSpkiB64: String,
+    val encryptedVmkB64: String,
+    val ivB64: String,
+)
 
 object EvltCrypto {
     private val rng = SecureRandom()
@@ -76,8 +88,83 @@ object EvltCrypto {
     fun deriveYubiKeyPrfKek(prfOutput: ByteArray, kdfSalt: ByteArray): ByteArray =
         hkdfSha256(prfOutput, kdfSalt, "evlt-v1-yubikey-prf-kek", 32)
 
+    fun deriveAndroidDeviceKek(deviceKeySecret: ByteArray, kdfSalt: ByteArray): ByteArray =
+        hkdfSha256(deviceKeySecret, kdfSalt, "evlt-v1-android-device-kek", 32)
+
     fun derivePassphraseKek(passphrase: String, kdfSalt: ByteArray, iterations: Int): ByteArray =
         RecoveryKey.pbkdf2HmacSha256(passphrase.toByteArray(StandardCharsets.UTF_8), kdfSalt, iterations, 32)
+
+    /**
+     * End-to-end encrypts a 32-byte VMK for a desktop browser's ephemeral ECDH P-256 public key
+     * using HKDF-SHA256 ("evlt-v1-phone-unlock-v1") + AES-256-GCM.
+     */
+    fun encryptVmkForRemoteDesktop(
+        vmk: ByteArray,
+        desktopPubSpkiB64: String,
+        challengeB64: String,
+        requestId: String,
+        slotId: String,
+    ): RemoteUnlockCipherPayload {
+        require(vmk.size == 32) { "VMK must be 32 bytes" }
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"), rng)
+        val ephemeralPair = kpg.generateKeyPair()
+
+        val kf = KeyFactory.getInstance("EC")
+        val desktopPub = kf.generatePublic(X509EncodedKeySpec(b64Decode(desktopPubSpkiB64)))
+
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(ephemeralPair.private)
+        ka.doPhase(desktopPub, true)
+        val shared = ka.generateSecret()
+        val transportKey = try {
+            hkdfSha256(shared, challengeB64.toByteArray(StandardCharsets.UTF_8), "evlt-v1-phone-unlock-v1", 32)
+        } finally {
+            shared.fill(0)
+        }
+
+        return try {
+            val iv = randomBytes(EvltConstants.GCM_NONCE_SIZE)
+            val aad = "evlt-v1-phone-unlock:$requestId:$slotId".toByteArray(StandardCharsets.UTF_8)
+            val ct = aesGcmEncrypt(transportKey, iv, vmk, aad)
+            RemoteUnlockCipherPayload(
+                phonePubSpkiB64 = b64Encode(ephemeralPair.public.encoded),
+                encryptedVmkB64 = b64Encode(ct),
+                ivB64 = b64Encode(iv),
+            )
+        } finally {
+            transportKey.fill(0)
+        }
+    }
+
+    /** Mirror of Web Crypto's decryptRemoteUnlockedVMK (used for unit verification). */
+    fun decryptVmkFromRemotePhone(
+        desktopPrivateKey: PrivateKey,
+        phonePubSpkiB64: String,
+        challengeB64: String,
+        requestId: String,
+        slotId: String,
+        encryptedVmkB64: String,
+        ivB64: String,
+    ): ByteArray {
+        val kf = KeyFactory.getInstance("EC")
+        val phonePub = kf.generatePublic(X509EncodedKeySpec(b64Decode(phonePubSpkiB64)))
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(desktopPrivateKey)
+        ka.doPhase(phonePub, true)
+        val shared = ka.generateSecret()
+        val transportKey = try {
+            hkdfSha256(shared, challengeB64.toByteArray(StandardCharsets.UTF_8), "evlt-v1-phone-unlock-v1", 32)
+        } finally {
+            shared.fill(0)
+        }
+        return try {
+            val aad = "evlt-v1-phone-unlock:$requestId:$slotId".toByteArray(StandardCharsets.UTF_8)
+            aesGcmDecrypt(transportKey, b64Decode(ivB64), b64Decode(encryptedVmkB64), aad)
+        } finally {
+            transportKey.fill(0)
+        }
+    }
 
     private fun slotAad(vaultId: String, slotId: String, slotType: String): ByteArray =
         "evlt-v1-slot:$vaultId:$slotId:$slotType".toByteArray(StandardCharsets.UTF_8)

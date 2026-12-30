@@ -216,6 +216,86 @@ class VaultApiClient(
         return KeySlotRecord.fromJson(res.getJSONObject("key_slot"))
     }
 
+    // --- Android Hardware Device Keys & E2EE Desktop Remote Unlock ---
+
+    fun deviceKeyEnrollBegin(): Pair<String, String> {
+        val res = postJson("/api/v1/device-keys/enroll/begin", JSONObject())
+        return res.getString("challenge_id") to res.getString("challenge_b64")
+    }
+
+    fun deviceKeyEnrollFinish(
+        challengeId: String,
+        label: String,
+        deviceModel: String,
+        strongBoxBacked: Boolean,
+        pubKeySpkiB64: String,
+        signatureB64: String,
+        keySlot: KeySlot,
+    ): KeySlotRecord {
+        val body = JSONObject()
+            .put("challenge_id", challengeId)
+            .put("label", label)
+            .put("device_model", deviceModel)
+            .put("strongbox_backed", strongBoxBacked)
+            .put("pub_key_spki_b64", pubKeySpkiB64)
+            .put("signature_b64", signatureB64)
+            .put("key_slot", keySlot.toJson())
+        val res = postJson("/api/v1/device-keys/enroll/finish", body)
+        return KeySlotRecord.fromJson(res.getJSONObject("key_slot"))
+    }
+
+    fun deviceKeyAssertBegin(slotId: String): Pair<String, String> {
+        val res = postJson("/api/v1/device-keys/assert/begin", JSONObject().put("slot_id", slotId))
+        return res.getString("challenge_id") to res.getString("challenge_b64")
+    }
+
+    fun deviceKeyAssertFinish(challengeId: String, slotId: String, signatureB64: String): KeySlotRecord {
+        val body = JSONObject()
+            .put("challenge_id", challengeId)
+            .put("slot_id", slotId)
+            .put("signature_b64", signatureB64)
+        val res = postJson("/api/v1/device-keys/assert/finish", body)
+        return KeySlotRecord.fromJson(res.getJSONObject("key_slot"))
+    }
+
+    fun listPendingRemoteUnlocks(): List<RemoteUnlockRequestItem> {
+        val res = getJson("/api/v1/device-unlock/pending")
+        val arr = res.optJSONArray("requests")
+        val out = mutableListOf<RemoteUnlockRequestItem>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                out.add(RemoteUnlockRequestItem.fromJson(arr.getJSONObject(i)))
+            }
+        }
+        return out
+    }
+
+    fun getRemoteUnlock(requestId: String): RemoteUnlockRequestItem {
+        val res = getJson("/api/v1/device-unlock/$requestId")
+        return RemoteUnlockRequestItem.fromJson(res)
+    }
+
+    fun approveRemoteUnlock(
+        requestId: String,
+        slotId: String,
+        deviceSignatureB64: String,
+        phonePubSpkiB64: String,
+        encryptedVmkB64: String,
+        ivB64: String,
+    ) {
+        val body = JSONObject()
+            .put("slot_id", slotId)
+            .put("device_signature_b64", deviceSignatureB64)
+            .put("phone_pub_spki_b64", phonePubSpkiB64)
+            .put("encrypted_vmk_b64", encryptedVmkB64)
+            .put("iv_b64", ivB64)
+        postJson("/api/v1/device-unlock/$requestId/approve", body)
+    }
+
+    fun denyRemoteUnlock(requestId: String) {
+        postJson("/api/v1/device-unlock/$requestId/deny", JSONObject())
+    }
+
     // --- Vault State & Keys ---
 
     fun dashboard(): DashboardSummary = DashboardSummary.fromJson(getJson("/api/v1/dashboard"))

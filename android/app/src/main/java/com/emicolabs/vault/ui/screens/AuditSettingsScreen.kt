@@ -56,7 +56,10 @@ fun AuditSettingsScreen(
     onLogout: () -> Unit,
 ) {
     val c = LocalVaultColors.current
-    val hasYubiKeys = ui.keySlots.any { !it.revoked && it.slot.slotType != EvltConstants.SLOT_TYPE_RECOVERY_KEY }
+    val hasYubiKeys = ui.keySlots.any {
+        !it.revoked && (it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_PRF ||
+            it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_GATE_PASSPHRASE)
+    }
     var requireYkMfa by remember(ui.serverInfo?.requireYubiKeyLogin) {
         mutableStateOf(ui.serverInfo?.requireYubiKeyLogin ?: false)
     }

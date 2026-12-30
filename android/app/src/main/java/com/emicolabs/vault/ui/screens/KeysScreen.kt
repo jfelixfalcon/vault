@@ -16,8 +16,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Nfc
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
@@ -45,7 +47,6 @@ import com.emicolabs.vault.crypto.EvltConstants
 import com.emicolabs.vault.crypto.shortFingerprint
 import com.emicolabs.vault.network.KeySlotRecord
 import com.emicolabs.vault.state.VaultUiState
-import com.emicolabs.vault.state.YubiKeyTask
 import com.emicolabs.vault.ui.theme.LocalVaultColors
 import com.emicolabs.vault.ui.theme.VaultCard
 import com.emicolabs.vault.ui.theme.VaultOutlineButton
@@ -57,6 +58,8 @@ fun KeysScreen(
     ui: VaultUiState,
     onStartVaultInit: () -> Unit,
     onOpenUnlock: () -> Unit,
+    onStartEnrollAndroidKey: (label: String) -> Unit,
+    onScanDesktopUnlockQr: () -> Unit,
     onStartEnrollYubiKey: (label: String, requirePin: Boolean) -> Unit,
     onStartRotateRecovery: () -> Unit,
     onTestRecoveryKey: (String) -> Unit,
@@ -64,8 +67,19 @@ fun KeysScreen(
 ) {
     val c = LocalVaultColors.current
     val initialized = ui.vault?.initialized == true
-    val activeYubiKeys = ui.keySlots.filter { !it.revoked && it.slot.slotType != EvltConstants.SLOT_TYPE_RECOVERY_KEY }
+    val activeYubiKeys = ui.keySlots.filter {
+        !it.revoked && (it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_PRF ||
+            it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_GATE_PASSPHRASE)
+    }
+    val activeAndroidKeys = ui.keySlots.filter {
+        !it.revoked && it.slot.slotType == EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY
+    }
+    val thisPhoneSlot = activeAndroidKeys.firstOrNull { it.slot.slotId == ui.localAndroidKey?.slotId }
+    val otherAndroidSlots = activeAndroidKeys.filter { it.slot.slotId != ui.localAndroidKey?.slotId }
     val activeRecovery = ui.keySlots.firstOrNull { !it.revoked && it.slot.slotType == EvltConstants.SLOT_TYPE_RECOVERY_KEY }
+
+    var showEnrollPhoneForm by remember { mutableStateOf(false) }
+    var phoneLabel by remember(ui.deviceModelName) { mutableStateOf(ui.deviceModelName) }
 
     var showEnrollForm by remember { mutableStateOf(false) }
     var ykLabel by remember { mutableStateOf("") }
@@ -83,9 +97,9 @@ fun KeysScreen(
     ) {
         item {
             Column {
-                Text("YubiKeys & Recovery Kit", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text("Hardware Keys & Recovery Kit", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                 Text(
-                    "Hardware CTAP2 PRF over NFC / USB-C + Printable 256-bit Emergency Kit",
+                    "Android StrongBox/TEE Biometrics · YubiKey NFC/USB-C · Printable 256-bit Kit",
                     fontSize = 12.sp,
                     color = c.textSecondary,
                 )
@@ -118,6 +132,185 @@ fun KeysScreen(
                 }
             }
         } else {
+            // Android Device Hardware Key Card
+            item {
+                VaultCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "This Android Phone (Hardware Key)",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.textPrimary,
+                            )
+                            Text(
+                                "StrongBox / TEE Keystore + Biometrics — unlock phone offline or unlock desktop browser",
+                                fontSize = 11.sp,
+                                color = c.textSecondary,
+                            )
+                        }
+                        if (thisPhoneSlot != null) {
+                            VaultPill(
+                                if (thisPhoneSlot.strongBoxBacked || ui.localAndroidKey?.strongBoxBacked == true) "StrongBox HSM" else "TEE Keystore",
+                                c.emeraldBg,
+                                c.emeraldBorder,
+                                c.emeraldText,
+                                mono = true,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    if (thisPhoneSlot != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = c.emeraldBg,
+                            border = BorderStroke(1.dp, c.emeraldBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = c.emeraldText)
+                                    Column {
+                                        Text(
+                                            thisPhoneSlot.slot.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.emeraldText,
+                                        )
+                                        Text(
+                                            "FP ${shortFingerprint(thisPhoneSlot.slot.keyFingerprint)} · Biometric ECDSA P-256",
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = c.emeraldText.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { revokeTarget = thisPhoneSlot }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Revoke this phone", tint = c.roseText, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        VaultPrimaryButton(
+                            text = "Scan Desktop Unlock QR",
+                            enabled = !ui.busy,
+                            onClick = onScanDesktopUnlockQr,
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        )
+                    } else if (!ui.biometricAvailable) {
+                        Text(
+                            "Set up a screen lock PIN, pattern, or fingerprint in Android Settings to enroll this phone as a hardware Vault key.",
+                            fontSize = 12.sp,
+                            color = c.amberText,
+                        )
+                    } else if (showEnrollPhoneForm) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = c.subtleBg,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = phoneLabel,
+                                    onValueChange = { phoneLabel = it },
+                                    label = { Text("Device Key Label") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    VaultOutlineButton(
+                                        text = "Cancel",
+                                        onClick = { showEnrollPhoneForm = false },
+                                        modifier = Modifier.weight(0.8f),
+                                    )
+                                    VaultPrimaryButton(
+                                        text = if (ui.busy) "Enrolling..." else "Confirm Biometrics",
+                                        enabled = !ui.busy,
+                                        onClick = {
+                                            val lbl = phoneLabel.trim().ifBlank { ui.deviceModelName }
+                                            showEnrollPhoneForm = false
+                                            onStartEnrollAndroidKey(lbl)
+                                        },
+                                        modifier = Modifier.weight(1.4f),
+                                        icon = { Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            "Seal a non-exportable hardware key in this phone's Android Keystore gated by your fingerprint/face. Unlock your Vault on phone with 1 tap or approve desktop browser unlocks without plugging in a YubiKey.",
+                            fontSize = 12.sp,
+                            color = c.textSecondary,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        VaultPrimaryButton(
+                            text = if (ui.vaultUnlocked) "Enroll This Phone as Key" else "Unlock Vault to Enroll This Phone",
+                            enabled = !ui.busy,
+                            onClick = {
+                                if (!ui.vaultUnlocked) onOpenUnlock() else showEnrollPhoneForm = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = { Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        )
+                    }
+
+                    if (otherAndroidSlots.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("OTHER ENROLLED ANDROID PHONES (${otherAndroidSlots.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
+                        Spacer(Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            otherAndroidSlots.forEach { rec ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = c.subtleBg,
+                                    border = BorderStroke(1.dp, c.border),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(rec.slot.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                                            Text(
+                                                "${rec.deviceModel.ifBlank { "Android" }} · FP ${shortFingerprint(rec.slot.keyFingerprint)}",
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = c.textSecondary,
+                                            )
+                                        }
+                                        IconButton(onClick = { revokeTarget = rec }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Revoke", tint = c.roseText, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Hardware YubiKeys Card
             item {
                 VaultCard {

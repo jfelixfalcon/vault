@@ -9,6 +9,7 @@ import {
   AlertCircle,
   Loader2,
   Usb,
+  Smartphone,
   KeyRound,
   Download,
   Flame,
@@ -576,6 +577,8 @@ export function EncryptDriveModal({
                         />
                         {isRecovery ? (
                           <KeyRound className="w-4 h-4 text-amber-500 shrink-0" />
+                        ) : slot.slot_type === 'android_device_key' ? (
+                          <Smartphone className="w-4 h-4 text-emerald-500 shrink-0" />
                         ) : (
                           <Usb className="w-4 h-4 text-indigo-500 dark:text-neutral-300 shrink-0" />
                         )}

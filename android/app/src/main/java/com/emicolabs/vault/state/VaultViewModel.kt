@@ -21,6 +21,8 @@ import com.emicolabs.vault.crypto.UnpackedFile
 import com.emicolabs.vault.crypto.b64Decode
 import com.emicolabs.vault.crypto.b64Encode
 import com.emicolabs.vault.crypto.bytesToHex
+import com.emicolabs.vault.hardware.AndroidDeviceKeyManager
+import com.emicolabs.vault.hardware.LocalAndroidDeviceKey
 import com.emicolabs.vault.hardware.YubiKeyBridge
 import com.emicolabs.vault.hardware.YubiKeyPinRequiredException
 import com.emicolabs.vault.network.ArchiveRecord
@@ -29,6 +31,7 @@ import com.emicolabs.vault.network.AuditEvent
 import com.emicolabs.vault.network.AuthStatus
 import com.emicolabs.vault.network.DashboardSummary
 import com.emicolabs.vault.network.KeySlotRecord
+import com.emicolabs.vault.network.RemoteUnlockRequestItem
 import com.emicolabs.vault.network.ServerInfo
 import com.emicolabs.vault.network.TlsProbeResult
 import com.emicolabs.vault.network.UntrustedServerCertificateException
@@ -125,6 +128,12 @@ data class VaultUiState(
     val yubiKeyNeedsPin: Boolean = false,
     val pendingGateSlot: KeySlotRecord? = null,
 
+    val localAndroidKey: LocalAndroidDeviceKey? = null,
+    val biometricAvailable: Boolean = false,
+    val deviceModelName: String = "Android Device",
+    val pendingRemoteUnlocks: List<RemoteUnlockRequestItem> = emptyList(),
+    val inspectedRemoteUnlock: RemoteUnlockRequestItem? = null,
+
     val recoveryDraft: RecoveryKitDraft? = null,
     val transferProgress: TransferProgress? = null,
     val localDecrypt: LocalDecryptState = LocalDecryptState(),
@@ -133,6 +142,7 @@ data class VaultUiState(
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
     val prefs = VaultPrefs(app)
     val api = VaultApiClient(prefs.serverUrl, prefs.pinnedTlsSha256)
+    val deviceKeyManager = AndroidDeviceKeyManager(app)
 
     private val _ui = MutableStateFlow(
         VaultUiState(
@@ -140,6 +150,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             pinnedTlsSha256 = prefs.pinnedTlsSha256,
             themeMode = prefs.themeMode,
             lockOnBackground = prefs.lockOnBackground,
+            localAndroidKey = deviceKeyManager.loadLocalKey(),
+            biometricAvailable = deviceKeyManager.canAuthenticate(app),
+            deviceModelName = deviceKeyManager.deviceModelName(),
         )
     )
     val ui: StateFlow<VaultUiState> = _ui.asStateFlow()
@@ -149,9 +162,14 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private var vmk: ByteArray? = null
     private var lastActivityMs: Long = System.currentTimeMillis()
     private var autoLockJob: Job? = null
+    private var remoteUnlockPollJob: Job? = null
 
     init {
         refreshAuthStatus()
+    }
+
+    fun showError(message: String) {
+        _ui.update { it.copy(error = message) }
     }
 
     fun clearMessages() {
@@ -208,7 +226,18 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         lastActivityMs = System.currentTimeMillis()
     }
 
+    fun onAppForegrounded() {
+        _ui.update {
+            it.copy(
+                localAndroidKey = deviceKeyManager.loadLocalKey(),
+                biometricAvailable = deviceKeyManager.canAuthenticate(getApplication()),
+            )
+        }
+        startRemoteUnlockPollerIfEligible()
+    }
+
     fun onAppBackgrounded() {
+        stopRemoteUnlockPoller()
         if (prefs.lockOnBackground && vmk != null) {
             lockVault()
         }
@@ -302,6 +331,19 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     val inf = api.serverInfo()
                     DataTuple(s, v, a, au, inf)
                 }
+                // If this phone's local hardware key was revoked remotely (e.g. from desktop), wipe local Keystore keys too
+                val loadedLocal = deviceKeyManager.loadLocalKey()
+                val syncedLocal = if (loadedLocal != null && loadedLocal.vaultId == vsPair.first.vaultId) {
+                    val serverMatch = vsPair.second.firstOrNull { it.slot.slotId == loadedLocal.slotId }
+                    if (serverMatch == null || serverMatch.revoked) {
+                        deviceKeyManager.clearLocalEnrollment()
+                        null
+                    } else {
+                        loadedLocal
+                    }
+                } else {
+                    loadedLocal
+                }
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -312,9 +354,12 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                         auditEvents = auditPair.first,
                         auditChain = auditPair.second,
                         serverInfo = info,
+                        localAndroidKey = syncedLocal,
+                        biometricAvailable = deviceKeyManager.canAuthenticate(getApplication()),
                     )
                 }
                 decryptAllArchiveLabels()
+                startRemoteUnlockPollerIfEligible()
             } catch (e: UntrustedServerCertificateException) {
                 _ui.update { it.copy(busy = false, tlsPrompt = e.probe) }
             } catch (e: Exception) {
@@ -420,9 +465,309 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         viewModelScope.launch {
+            stopRemoteUnlockPoller()
             lockVault()
             withContext(Dispatchers.IO) { api.logout() }
+            _ui.update { it.copy(pendingRemoteUnlocks = emptyList(), inspectedRemoteUnlock = null) }
             refreshAuthStatus()
+        }
+    }
+
+    // --- Android Hardware Keystore + Biometric Key Slot & Desktop Remote Unlock ---
+
+    private fun activeLocalServerSlot(): KeySlotRecord? {
+        val local = _ui.value.localAndroidKey ?: return null
+        val vs = _ui.value.vault ?: return null
+        if (local.vaultId != vs.vaultId) return null
+        return _ui.value.keySlots.firstOrNull {
+            !it.revoked &&
+                it.slot.slotType == EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY &&
+                it.slot.slotId == local.slotId
+        }
+    }
+
+    private fun startRemoteUnlockPollerIfEligible() {
+        val authenticated = _ui.value.auth?.authenticated == true
+        val eligible = authenticated && activeLocalServerSlot() != null
+        if (!eligible) {
+            stopRemoteUnlockPoller()
+            _ui.update { it.copy(pendingRemoteUnlocks = emptyList()) }
+            return
+        }
+        if (remoteUnlockPollJob?.isActive == true) return
+        remoteUnlockPollJob = viewModelScope.launch {
+            while (isActive) {
+                try {
+                    val list = withContext(Dispatchers.IO) { api.listPendingRemoteUnlocks() }
+                    _ui.update { it.copy(pendingRemoteUnlocks = list) }
+                } catch (_: Exception) {
+                    // Best-effort silent poll
+                }
+                delay(4000L)
+            }
+        }
+    }
+
+    private fun stopRemoteUnlockPoller() {
+        remoteUnlockPollJob?.cancel()
+        remoteUnlockPollJob = null
+    }
+
+    /** Enrolls this Android phone into StrongBox/TEE Keystore. Call immediately after BiometricPrompt succeeds. */
+    fun enrollThisAndroidDevice(label: String) {
+        val currentVmk = vmk
+        val vs = _ui.value.vault
+        if (currentVmk == null || vs == null || !vs.initialized) {
+            _ui.update { it.copy(error = "Unlock your vault first before enrolling this Android device as a key.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null) }
+            var createdSlotId: String? = null
+            try {
+                val (challengeId, challengeB64) = withContext(Dispatchers.IO) { api.deviceKeyEnrollBegin() }
+                val enrollOut = withContext(Dispatchers.Default) {
+                    deviceKeyManager.createEnrollment(
+                        vaultId = vs.vaultId,
+                        vmk = currentVmk,
+                        label = label,
+                        enrollChallengeB64 = challengeB64,
+                    )
+                }
+                createdSlotId = enrollOut.localKey.slotId
+
+                val saved = withContext(Dispatchers.IO) {
+                    api.deviceKeyEnrollFinish(
+                        challengeId = challengeId,
+                        label = enrollOut.localKey.label,
+                        deviceModel = enrollOut.localKey.deviceModel,
+                        strongBoxBacked = enrollOut.localKey.strongBoxBacked,
+                        pubKeySpkiB64 = enrollOut.localKey.pubKeySpkiB64,
+                        signatureB64 = enrollOut.proofSignatureB64,
+                        keySlot = enrollOut.keySlot,
+                    )
+                }
+                deviceKeyManager.commitLocalEnrollment(enrollOut.localKey)
+                val tier = if (enrollOut.localKey.strongBoxBacked) "StrongBox HSM" else "TEE Hardware Keystore"
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        localAndroidKey = enrollOut.localKey,
+                        banner = "Enrolled \"${saved.slot.label}\" ($tier)! You can now unlock this phone with biometrics or approve desktop unlocks.",
+                    )
+                }
+                refreshAll()
+            } catch (e: Exception) {
+                createdSlotId?.let { deviceKeyManager.cleanupFailedEnrollment(it) }
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        error = e.message ?: "Failed to enroll Android hardware key",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Unlocks this Vault session using this phone's Android Keystore hardware key. Call right after BiometricPrompt succeeds. */
+    fun unlockVaultWithAndroidDeviceKey() {
+        val local = deviceKeyManager.loadLocalKey()
+        val vs = _ui.value.vault
+        if (local == null || vs == null || local.vaultId != vs.vaultId) {
+            _ui.update { it.copy(error = "This Android device is not enrolled for the current vault.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null) }
+            try {
+                val (challengeId, challengeB64) = withContext(Dispatchers.IO) {
+                    api.deviceKeyAssertBegin(local.slotId)
+                }
+                val sigB64 = withContext(Dispatchers.Default) {
+                    deviceKeyManager.signMessage(local.slotId, "evlt-v1-device-assert:$challengeB64:${local.slotId}")
+                }
+                val slotRec = withContext(Dispatchers.IO) {
+                    api.deviceKeyAssertFinish(challengeId, local.slotId, sigB64)
+                }
+                val unwrapped = withContext(Dispatchers.Default) {
+                    val candidate = deviceKeyManager.unwrapVmk(slotRec.slot, vs.vaultId)
+                    if (!vs.vmkCheckB64.isNullOrBlank() && !vs.vmkCheckIvB64.isNullOrBlank()) {
+                        if (!EvltCrypto.verifyVmkCheck(candidate, vs.vaultId, vs.vmkCheckB64, vs.vmkCheckIvB64)) {
+                            candidate.fill(0)
+                            throw SecurityException("Unwrapped VMK failed sentinel verification")
+                        }
+                    }
+                    candidate
+                }
+                setUnlockedVmk(unwrapped, "Android Key · ${slotRec.slot.label}")
+                _ui.update { it.copy(busy = false, banner = "Vault unlocked via Android hardware biometrics!") }
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        error = e.message ?: "Android hardware key unlock failed",
+                    )
+                }
+            }
+        }
+    }
+
+    /** 100% offline decryption of a local .evlt archive using this phone's embedded android_device_key slot. */
+    fun decryptLocalWithAndroidDeviceKey() {
+        val ld = _ui.value.localDecrypt
+        val header = ld.header ?: return
+        val uri = ld.sourceUri ?: return
+        val local = deviceKeyManager.loadLocalKey()
+        if (local == null) {
+            _ui.update { it.copy(error = "This phone has no enrolled Android hardware key.") }
+            return
+        }
+        val matchingSlot = header.keySlots.firstOrNull {
+            it.slotType == EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY && it.slotId == local.slotId
+        }
+        if (matchingSlot == null) {
+            _ui.update {
+                it.copy(error = "This .evlt archive does not contain an embedded key slot for this phone. Re-seal the archive first or unlock with YubiKey / Recovery Key.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null) }
+            try {
+                val offlineVmk = withContext(Dispatchers.Default) {
+                    deviceKeyManager.unwrapVmk(matchingSlot, header.vaultId)
+                }
+                try {
+                    decryptLocalEvltUriWithVmk(uri, offlineVmk, "Android Hardware Key (${matchingSlot.label})")
+                } finally {
+                    offlineVmk.fill(0)
+                }
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        error = e.message ?: "Offline Android hardware key decryption failed",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Parses a scanned desktop QR code (`vault-unlock://<request_id>`) and fetches request details + SAS code. */
+    fun inspectRemoteUnlockQr(rawQr: String) {
+        val trimmed = rawQr.trim()
+        val reqId = when {
+            trimmed.startsWith("vault-unlock://", ignoreCase = true) ->
+                trimmed.substringAfter("://").trim().trimEnd('/')
+            else -> trimmed
+        }
+        if (reqId.isBlank() || reqId.contains('/') || reqId.contains(' ')) {
+            _ui.update { it.copy(error = "Invalid Desktop Unlock QR code.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null) }
+            try {
+                val item = withContext(Dispatchers.IO) { api.getRemoteUnlock(reqId) }
+                if (item.status != "pending") {
+                    _ui.update { it.copy(busy = false, error = "Desktop unlock request is no longer pending (${item.status}).") }
+                } else {
+                    _ui.update { it.copy(busy = false, inspectedRemoteUnlock = item) }
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(busy = false, error = e.message ?: "Desktop unlock request not found or expired") }
+            }
+        }
+    }
+
+    fun dismissInspectedRemoteUnlock() {
+        _ui.update { it.copy(inspectedRemoteUnlock = null) }
+    }
+
+    /**
+     * Approves a desktop browser unlock request via zero-knowledge ephemeral ECDH P-256 + hardware
+     * ECDSA P-256 signature. Works seamlessly even if this phone's Vault session is currently locked!
+     * Call immediately after BiometricPrompt succeeds.
+     */
+    fun approveRemoteUnlock(req: RemoteUnlockRequestItem) {
+        val local = deviceKeyManager.loadLocalKey()
+        val vs = _ui.value.vault
+        val slotRec = activeLocalServerSlot()
+        if (local == null || vs == null || slotRec == null) {
+            _ui.update { it.copy(error = "Enroll this Android phone as a Vault key first.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null) }
+            var tempVmk: ByteArray? = null
+            try {
+                val sourceVmk = vmk ?: withContext(Dispatchers.Default) {
+                    val unwrapped = deviceKeyManager.unwrapVmk(slotRec.slot, vs.vaultId)
+                    if (!vs.vmkCheckB64.isNullOrBlank() && !vs.vmkCheckIvB64.isNullOrBlank()) {
+                        if (!EvltCrypto.verifyVmkCheck(unwrapped, vs.vaultId, vs.vmkCheckB64, vs.vmkCheckIvB64)) {
+                            unwrapped.fill(0)
+                            throw SecurityException("Unwrapped VMK failed sentinel verification")
+                        }
+                    }
+                    tempVmk = unwrapped
+                    unwrapped
+                }
+
+                val (payload, signatureB64) = withContext(Dispatchers.Default) {
+                    val cipherPayload = EvltCrypto.encryptVmkForRemoteDesktop(
+                        vmk = sourceVmk,
+                        desktopPubSpkiB64 = req.desktopPubSpkiB64,
+                        challengeB64 = req.challengeB64,
+                        requestId = req.requestId,
+                        slotId = local.slotId,
+                    )
+                    val signedMsg = "evlt-v1-remote-approve:${req.requestId}:${req.challengeB64}:${req.desktopPubSpkiB64}:${cipherPayload.phonePubSpkiB64}:${cipherPayload.encryptedVmkB64}:${cipherPayload.ivB64}"
+                    val sig = deviceKeyManager.signMessage(local.slotId, signedMsg)
+                    cipherPayload to sig
+                }
+
+                withContext(Dispatchers.IO) {
+                    api.approveRemoteUnlock(
+                        requestId = req.requestId,
+                        slotId = local.slotId,
+                        deviceSignatureB64 = signatureB64,
+                        phonePubSpkiB64 = payload.phonePubSpkiB64,
+                        encryptedVmkB64 = payload.encryptedVmkB64,
+                        ivB64 = payload.ivB64,
+                    )
+                }
+
+                _ui.update { st ->
+                    st.copy(
+                        busy = false,
+                        inspectedRemoteUnlock = null,
+                        pendingRemoteUnlocks = st.pendingRemoteUnlocks.filterNot { it.requestId == req.requestId },
+                        banner = "Approved E2EE unlock for ${req.clientLabel} (Code ${req.verificationCode})!",
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        error = e.message ?: "Failed to approve desktop unlock",
+                    )
+                }
+            } finally {
+                tempVmk?.fill(0)
+            }
+        }
+    }
+
+    fun denyRemoteUnlock(requestId: String) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { api.denyRemoteUnlock(requestId) } }
+            _ui.update { st ->
+                st.copy(
+                    inspectedRemoteUnlock = if (st.inspectedRemoteUnlock?.requestId == requestId) null else st.inspectedRemoteUnlock,
+                    pendingRemoteUnlocks = st.pendingRemoteUnlocks.filterNot { it.requestId == requestId },
+                    banner = "Denied desktop unlock request.",
+                )
+            }
         }
     }
 
@@ -1230,6 +1575,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(busy = true, error = null) }
             try {
                 withContext(Dispatchers.IO) { api.revokeKeySlot(slotId) }
+                if (_ui.value.localAndroidKey?.slotId == slotId) {
+                    deviceKeyManager.clearLocalEnrollment()
+                    stopRemoteUnlockPoller()
+                    _ui.update { it.copy(localAndroidKey = null, pendingRemoteUnlocks = emptyList()) }
+                }
                 _ui.update { it.copy(busy = false, banner = "Key slot revoked.") }
                 refreshAll()
             } catch (e: Exception) {
@@ -1571,6 +1921,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        stopRemoteUnlockPoller()
         lockVault()
         super.onCleared()
     }

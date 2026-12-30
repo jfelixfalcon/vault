@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
@@ -21,8 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -52,12 +55,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.fragment.app.FragmentActivity
 import com.emicolabs.vault.crypto.EvltConstants
+import com.emicolabs.vault.hardware.AndroidDeviceKeyManager
+import com.emicolabs.vault.network.RemoteUnlockRequestItem
 import com.emicolabs.vault.state.VaultViewModel
 import com.emicolabs.vault.state.YubiKeyTask
 import com.emicolabs.vault.ui.screens.AuditSettingsScreen
@@ -82,7 +89,7 @@ import com.yubico.yubikit.android.transport.usb.UsbYubiKeyDevice
 
 enum class MainTab { OVERVIEW, DRIVES, DECRYPT, KEYS, SETTINGS }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val vm: VaultViewModel by viewModels()
     private lateinit var yubiKit: YubiKitManager
 
@@ -90,6 +97,30 @@ class MainActivity : ComponentActivity() {
     private val usbDeviceState = mutableStateOf<UsbYubiKeyDevice?>(null)
     private val offlineDecryptMode = mutableStateOf(false)
     private val selectedTab = mutableStateOf(MainTab.OVERVIEW)
+
+    @Volatile
+    private var biometricInProgress = false
+
+    private fun promptBiometric(
+        title: String,
+        subtitle: String,
+        onSuccess: () -> Unit,
+    ) {
+        biometricInProgress = true
+        AndroidDeviceKeyManager.authenticateBiometric(
+            activity = this,
+            title = title,
+            subtitle = subtitle,
+            onSuccess = {
+                biometricInProgress = false
+                onSuccess()
+            },
+            onError = { err ->
+                biometricInProgress = false
+                vm.showError(err)
+            },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +137,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val ui by vm.ui.collectAsState()
             var showUnlockDialog by remember { mutableStateOf(false) }
+            var showDesktopQrScanner by remember { mutableStateOf(false) }
+
+            val hasLocalAndroidKey = ui.localAndroidKey != null &&
+                ui.vault?.vaultId == ui.localAndroidKey?.vaultId &&
+                ui.keySlots.any {
+                    !it.revoked &&
+                        it.slot.slotType == EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY &&
+                        it.slot.slotId == ui.localAndroidKey?.slotId
+                }
 
             VaultTheme(themeMode = ui.themeMode) {
                 val c = LocalVaultColors.current
@@ -136,6 +176,14 @@ class MainActivity : ComponentActivity() {
                                             onBackToAuth = { offlineDecryptMode.value = false },
                                             onPickEvltFile = { vm.inspectLocalEvltFile(this@MainActivity, it) },
                                             onDecryptWithSession = vm::decryptLocalWithActiveSession,
+                                            onDecryptWithAndroidKey = {
+                                                promptBiometric(
+                                                    title = "Decrypt Offline Archive",
+                                                    subtitle = "Confirm biometrics to unwrap this .evlt container using Android Keystore",
+                                                ) {
+                                                    vm.decryptLocalWithAndroidDeviceKey()
+                                                }
+                                            },
                                             onStartYubiKeyOfflineDecrypt = { task ->
                                                 currentPinState.value = ""
                                                 vm.startYubiKeyTask(task)
@@ -187,16 +235,54 @@ class MainActivity : ComponentActivity() {
                                 vm.startYubiKeyTask(task)
                                 maybeDispatchConnectedUsb()
                             },
+                            onStartEnrollAndroidKey = { label ->
+                                promptBiometric(
+                                    title = "Enroll Android Hardware Key",
+                                    subtitle = "Authorize Android Keystore (StrongBox/TEE) to seal a biometric Vault key",
+                                ) {
+                                    vm.enrollThisAndroidDevice(label)
+                                }
+                            },
+                            onDecryptWithAndroidKey = {
+                                promptBiometric(
+                                    title = "Decrypt Offline Archive",
+                                    subtitle = "Confirm biometrics to unwrap this .evlt container using Android Keystore",
+                                ) {
+                                    vm.decryptLocalWithAndroidDeviceKey()
+                                }
+                            },
+                            onApproveRemoteUnlock = { req ->
+                                promptBiometric(
+                                    title = "Approve Desktop Vault Unlock",
+                                    subtitle = "Code ${req.verificationCode} · ${req.clientLabel}",
+                                ) {
+                                    vm.approveRemoteUnlock(req)
+                                }
+                            },
+                            onDenyRemoteUnlock = vm::denyRemoteUnlock,
+                            onScanDesktopUnlockQr = { showDesktopQrScanner = true },
                         )
                     }
 
-                    // Vault Unlock Modal (YubiKey NFC/USB-C + QR/Manual Recovery Key)
+                    // Vault Unlock Modal (Android Biometrics + YubiKey NFC/USB-C + QR/Manual Recovery Key)
                     if (showUnlockDialog && ui.vault?.initialized == true) {
                         VaultUnlockDialog(
+                            hasLocalAndroidKey = hasLocalAndroidKey,
+                            localAndroidLabel = ui.localAndroidKey?.label ?: "This Phone",
                             hasYubiKeys = ui.keySlots.any {
-                                !it.revoked && it.slot.slotType != EvltConstants.SLOT_TYPE_RECOVERY_KEY
+                                !it.revoked && (it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_PRF ||
+                                    it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_GATE_PASSPHRASE)
                             },
                             busy = ui.busy,
+                            onUnlockAndroidBiometric = {
+                                showUnlockDialog = false
+                                promptBiometric(
+                                    title = "Unlock Zero-Knowledge Vault",
+                                    subtitle = "Confirm biometrics to unwrap your Vault Master Key in RAM",
+                                ) {
+                                    vm.unlockVaultWithAndroidDeviceKey()
+                                }
+                            },
                             onTapYubiKey = {
                                 showUnlockDialog = false
                                 currentPinState.value = ""
@@ -208,6 +294,38 @@ class MainActivity : ComponentActivity() {
                                 vm.unlockWithRecoveryKey(key)
                             },
                             onDismiss = { showUnlockDialog = false },
+                        )
+                    }
+
+                    // Desktop Unlock QR Code Scanner
+                    if (showDesktopQrScanner) {
+                        QrScannerDialog(
+                            title = "Scan Desktop Unlock QR",
+                            subtitle = "Point your camera at the QR code in your desktop browser's Unlock with Phone tab.",
+                            onScanned = { scanned ->
+                                showDesktopQrScanner = false
+                                vm.inspectRemoteUnlockQr(scanned)
+                            },
+                            onDismiss = { showDesktopQrScanner = false },
+                        )
+                    }
+
+                    // Inspected Desktop Unlock Confirmation Dialog (from QR Scan)
+                    val inspectedReq = ui.inspectedRemoteUnlock
+                    if (inspectedReq != null) {
+                        RemoteUnlockConfirmDialog(
+                            req = inspectedReq,
+                            busy = ui.busy,
+                            onApprove = {
+                                promptBiometric(
+                                    title = "Approve Desktop Vault Unlock",
+                                    subtitle = "Code ${inspectedReq.verificationCode} · ${inspectedReq.clientLabel}",
+                                ) {
+                                    vm.approveRemoteUnlock(inspectedReq)
+                                }
+                            },
+                            onDeny = { vm.denyRemoteUnlock(inspectedReq.requestId) },
+                            onDismiss = vm::dismissInspectedRemoteUnlock,
                         )
                     }
 
@@ -278,6 +396,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        vm.onAppForegrounded()
         yubiKit.startUsbDiscovery(UsbConfiguration()) { device ->
             usbDeviceState.value = device
             device.setOnClosed {
@@ -298,7 +417,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } catch (_: NfcNotAvailable) {
-            // Device without NFC or NFC disabled — USB-C YubiKey & QR Recovery still work seamlessly
+            // Device without NFC or NFC disabled — USB-C YubiKey, Android Biometrics & QR still work
         }
     }
 
@@ -310,7 +429,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) {
+        if (!isChangingConfigurations && !biometricInProgress) {
             vm.onAppBackgrounded()
         }
     }
@@ -335,6 +454,11 @@ private fun MainVaultScaffold(
     onLockVault: () -> Unit,
     vm: VaultViewModel,
     onStartYubiKeyTask: (YubiKeyTask) -> Unit,
+    onStartEnrollAndroidKey: (String) -> Unit,
+    onDecryptWithAndroidKey: () -> Unit,
+    onApproveRemoteUnlock: (RemoteUnlockRequestItem) -> Unit,
+    onDenyRemoteUnlock: (String) -> Unit,
+    onScanDesktopUnlockQr: () -> Unit,
 ) {
     val c = LocalVaultColors.current
     val context = LocalContext.current
@@ -409,6 +533,85 @@ private fun MainVaultScaffold(
         },
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            // Live Desktop Unlock Request Banner (auto-surfaces whenever desktop requests Android unlock!)
+            val pendingReq = ui.pendingRemoteUnlocks.firstOrNull()
+            if (pendingReq != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = c.accentBg,
+                    border = BorderStroke(1.5.dp, c.primaryBtnBg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.Computer, contentDescription = null, tint = c.textPrimary)
+                                Column {
+                                    Text(
+                                        "Desktop Unlock Request",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.textPrimary,
+                                    )
+                                    Text(
+                                        "${pendingReq.clientLabel}${if (pendingReq.ipAddress.isNotBlank()) " · ${pendingReq.ipAddress}" else ""}",
+                                        fontSize = 11.sp,
+                                        color = c.textSecondary,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = c.cardBg,
+                                border = BorderStroke(1.dp, c.border),
+                            ) {
+                                Text(
+                                    pendingReq.verificationCode,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = c.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            VaultOutlineButton(
+                                text = "Deny",
+                                tint = c.roseText,
+                                enabled = !ui.busy,
+                                onClick = { onDenyRemoteUnlock(pendingReq.requestId) },
+                                modifier = Modifier.weight(0.75f),
+                                icon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            )
+                            VaultPrimaryButton(
+                                text = "Approve (Biometrics)",
+                                enabled = !ui.busy,
+                                onClick = { onApproveRemoteUnlock(pendingReq) },
+                                modifier = Modifier.weight(1.4f),
+                                icon = { Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            )
+                        }
+                    }
+                }
+            }
+
             if (ui.error != null) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     VaultBanner(ui.error, isError = true, onDismiss = vm::clearMessages)
@@ -425,6 +628,7 @@ private fun MainVaultScaffold(
                     ui = ui,
                     onOpenUnlock = onOpenUnlock,
                     onLockVault = onLockVault,
+                    onScanDesktopUnlockQr = onScanDesktopUnlockQr,
                     onGoDrives = { onSelectTab(MainTab.DRIVES) },
                     onGoDecrypt = { onSelectTab(MainTab.DECRYPT) },
                     onGoKeys = { onSelectTab(MainTab.KEYS) },
@@ -458,6 +662,7 @@ private fun MainVaultScaffold(
                     offlineOnly = false,
                     onPickEvltFile = { vm.inspectLocalEvltFile(context, it) },
                     onDecryptWithSession = vm::decryptLocalWithActiveSession,
+                    onDecryptWithAndroidKey = onDecryptWithAndroidKey,
                     onStartYubiKeyOfflineDecrypt = onStartYubiKeyTask,
                     onDecryptWithRecoveryKey = vm::decryptLocalWithRecoveryKey,
                     onExportSingleFile = { rel, dest -> vm.exportDecryptedFileToUri(context, rel, dest) },
@@ -469,6 +674,8 @@ private fun MainVaultScaffold(
                     ui = ui,
                     onStartVaultInit = vm::startVaultInit,
                     onOpenUnlock = onOpenUnlock,
+                    onStartEnrollAndroidKey = onStartEnrollAndroidKey,
+                    onScanDesktopUnlockQr = onScanDesktopUnlockQr,
                     onStartEnrollYubiKey = { label, requirePin ->
                         onStartYubiKeyTask(
                             YubiKeyTask.Enroll(
@@ -499,8 +706,11 @@ private fun MainVaultScaffold(
 
 @Composable
 private fun VaultUnlockDialog(
+    hasLocalAndroidKey: Boolean,
+    localAndroidLabel: String,
     hasYubiKeys: Boolean,
     busy: Boolean,
+    onUnlockAndroidBiometric: () -> Unit,
     onTapYubiKey: () -> Unit,
     onUnlockRecovery: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -527,14 +737,34 @@ private fun VaultUnlockDialog(
                     color = c.textSecondary,
                 )
 
-                if (hasYubiKeys) {
+                if (hasLocalAndroidKey) {
                     VaultPrimaryButton(
-                        text = "Tap YubiKey (NFC / USB-C)",
+                        text = "Unlock with $localAndroidLabel (Biometrics)",
                         enabled = !busy,
-                        onClick = onTapYubiKey,
+                        onClick = onUnlockAndroidBiometric,
                         modifier = Modifier.fillMaxWidth(),
-                        icon = { Icon(Icons.Rounded.Nfc, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        icon = { Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     )
+                }
+
+                if (hasYubiKeys) {
+                    if (hasLocalAndroidKey) {
+                        VaultOutlineButton(
+                            text = "Tap YubiKey (NFC / USB-C)",
+                            enabled = !busy,
+                            onClick = onTapYubiKey,
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = { Icon(Icons.Rounded.Nfc, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        )
+                    } else {
+                        VaultPrimaryButton(
+                            text = "Tap YubiKey (NFC / USB-C)",
+                            enabled = !busy,
+                            onClick = onTapYubiKey,
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = { Icon(Icons.Rounded.Nfc, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -575,6 +805,91 @@ private fun VaultUnlockDialog(
             },
             onDismiss = { showQr = false },
         )
+    }
+}
+
+@Composable
+private fun RemoteUnlockConfirmDialog(
+    req: RemoteUnlockRequestItem,
+    busy: Boolean,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalVaultColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = c.cardBg,
+            border = BorderStroke(1.dp, c.border),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Rounded.Computer, contentDescription = null, tint = c.textPrimary)
+                    Column {
+                        Text("Approve Desktop Unlock?", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                        Text(
+                            "${req.clientLabel}${if (req.ipAddress.isNotBlank()) " · ${req.ipAddress}" else ""}",
+                            fontSize = 12.sp,
+                            color = c.textSecondary,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = c.accentBg,
+                    border = BorderStroke(1.dp, c.border),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("VERIFY MATCHING CODE ON DESKTOP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            req.verificationCode,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = c.textPrimary,
+                        )
+                    }
+                }
+                Text(
+                    "Your Vault Master Key will be end-to-end encrypted with ephemeral ECDH P-256 directly to that browser session.",
+                    fontSize = 12.sp,
+                    color = c.textSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    VaultOutlineButton(
+                        text = "Deny",
+                        tint = c.roseText,
+                        enabled = !busy,
+                        onClick = onDeny,
+                        modifier = Modifier.weight(0.8f),
+                        icon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                    VaultPrimaryButton(
+                        text = "Approve",
+                        enabled = !busy,
+                        onClick = onApprove,
+                        modifier = Modifier.weight(1.3f),
+                        icon = { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                }
+            }
+        }
     }
 }
 

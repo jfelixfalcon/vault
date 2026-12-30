@@ -1,4 +1,4 @@
-VERSION ?= 0.1.0
+VERSION ?= 0.2.0
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 DIST := dist
 CLI_DIR := $(DIST)/cli
@@ -36,10 +36,21 @@ cli:
 android:
 	docker build -t vault-android-builder -f android/Dockerfile.build android
 	mkdir -p $(DIST)/android /tmp/vault-gradle-cache
-	docker run --rm -u $$(id -u):$$(id -g) -e GRADLE_USER_HOME=/gradle-cache -e HOME=/tmp \
-	  -v $$(pwd)/android:/workspace -v /tmp/vault-gradle-cache:/gradle-cache \
-	  vault-android-builder gradle --no-daemon testDebugUnitTest assembleDebug
-	cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/android/vault-android.apk
+	@if [ -f .android-keystore/vault-release.jks ]; then \
+	  docker run --rm -u $$(id -u):$$(id -g) -e GRADLE_USER_HOME=/gradle-cache -e HOME=/tmp \
+	    -e VAULT_KEYSTORE_PATH=/keystore/vault-release.jks \
+	    -e VAULT_KEYSTORE_PASS=$${VAULT_KEYSTORE_PASS:-vault-local-keystore} \
+	    -e VAULT_KEY_ALIAS=$${VAULT_KEY_ALIAS:-vault} \
+	    -e VAULT_KEY_PASS=$${VAULT_KEY_PASS:-vault-local-keystore} \
+	    -v $$(pwd)/android:/workspace -v $$(pwd)/.android-keystore:/keystore:ro -v /tmp/vault-gradle-cache:/gradle-cache \
+	    vault-android-builder sh -c "gradle --no-daemon testDebugUnitTest assembleRelease && /opt/android-sdk/build-tools/35.0.0/apksigner verify --verbose /workspace/app/build/outputs/apk/release/app-release.apk" && \
+	  cp android/app/build/outputs/apk/release/app-release.apk $(DIST)/android/vault-android.apk; \
+	else \
+	  docker run --rm -u $$(id -u):$$(id -g) -e GRADLE_USER_HOME=/gradle-cache -e HOME=/tmp \
+	    -v $$(pwd)/android:/workspace -v /tmp/vault-gradle-cache:/gradle-cache \
+	    vault-android-builder gradle --no-daemon testDebugUnitTest assembleDebug && \
+	  cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/android/vault-android.apk; \
+	fi
 
 test:
 	go test -race -v ./...

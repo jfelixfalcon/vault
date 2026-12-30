@@ -35,6 +35,7 @@ const (
 	SlotTypeYubiKeyPRF            = "yubikey_prf"
 	SlotTypeRecoveryKey           = "recovery_key"
 	SlotTypeYubiKeyGatePassphrase = "yubikey_gate_passphrase"
+	SlotTypeAndroidDeviceKey      = "android_device_key"
 
 	// KDF identifiers.
 	KDFHKDFSHA256   = "HKDF-SHA256"
@@ -164,6 +165,10 @@ func (s KeySlot) Validate() error {
 		}
 		if ps, err := base64.StdEncoding.DecodeString(s.PRFSaltB64); err != nil || len(ps) != 32 {
 			return errors.New("prf_salt_b64 must decode to 32 bytes")
+		}
+	case SlotTypeAndroidDeviceKey:
+		if s.KDF != KDFHKDFSHA256 {
+			return fmt.Errorf("android_device_key slot must use %s", KDFHKDFSHA256)
 		}
 	case SlotTypeRecoveryKey, SlotTypeYubiKeyGatePassphrase:
 		if s.KDF != KDFPBKDF2SHA256 {

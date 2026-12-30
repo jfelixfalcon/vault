@@ -38,11 +38,26 @@ type KeySlotRecord struct {
 	Transports       []string   `json:"transports,omitempty"`
 	PRFSupported     bool       `json:"prf_supported"`
 	SignCount        uint32     `json:"sign_count"`
+	DeviceModel      string     `json:"device_model,omitempty"`
+	StrongBoxBacked  bool       `json:"strongbox_backed,omitempty"`
 	RecoveryVerified bool       `json:"recovery_verified"`
 	Revoked          bool       `json:"revoked"`
 	CreatedAt        time.Time  `json:"created_at"`
 	LastUsedAt       *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+}
+
+// AndroidDeviceKeyRecord stores the public ECDSA P-256 verification key for an enrolled Android phone.
+type AndroidDeviceKeyRecord struct {
+	SlotID          string     `json:"slot_id"`
+	UserID          string     `json:"user_id"`
+	Label           string     `json:"label"`
+	DeviceModel     string     `json:"device_model"`
+	StrongBoxBacked bool       `json:"strongbox_backed"`
+	PubKeySPKIB64   string     `json:"pub_key_spki_b64"`
+	CreatedAt       time.Time  `json:"created_at"`
+	LastUsedAt      *time.Time `json:"last_used_at,omitempty"`
+	Revoked         bool       `json:"revoked"`
 }
 
 // WebAuthnCredentialRecord stores a server-verified FIDO2 credential for YubiKey auth & slot binding.
@@ -127,6 +142,7 @@ type DashboardSummary struct {
 	VerifiedArchives     int    `json:"verified_archives"`
 	ActiveYubiKeys       int    `json:"active_yubikeys"`
 	PRFYubiKeys          int    `json:"prf_yubikeys"`
+	ActiveAndroidKeys    int    `json:"active_android_keys"`
 	ActiveRecoveryKeys   int    `json:"active_recovery_keys"`
 	RecoveryVerified     bool   `json:"recovery_verified"`
 	TotalDownloads       int    `json:"total_downloads"`

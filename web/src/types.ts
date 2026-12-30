@@ -17,7 +17,11 @@ export interface AuthStatus {
   require_yubikey_login: boolean;
 }
 
-export type KeySlotType = 'yubikey_prf' | 'recovery_key' | 'yubikey_gate_passphrase';
+export type KeySlotType =
+  | 'yubikey_prf'
+  | 'recovery_key'
+  | 'yubikey_gate_passphrase'
+  | 'android_device_key';
 
 export interface KeySlot {
   slot_id: string;
@@ -40,6 +44,8 @@ export interface KeySlotRecord extends KeySlot {
   prf_supported: boolean;
   sign_count: number;
   recovery_verified: boolean;
+  device_model?: string;
+  strongbox_backed?: boolean;
   revoked: boolean;
   created_at: string;
   last_used_at?: string | null;
@@ -137,6 +143,7 @@ export interface DashboardSummary {
   verified_archives: number;
   active_yubikeys: number;
   prf_yubikeys: number;
+  active_android_keys?: number;
   active_recovery_keys: number;
   recovery_verified: boolean;
   total_downloads: number;
@@ -158,4 +165,27 @@ export interface ServerInfo {
   require_yubikey_login: boolean;
   available_cli_binaries: string[];
   android_apk_available?: boolean;
+}
+
+export interface RemoteUnlockCreateResponse {
+  request_id: string;
+  challenge_b64: string;
+  verification_code: string;
+  expires_at: string;
+}
+
+export interface RemoteUnlockStatusResponse {
+  request_id: string;
+  status: 'pending' | 'approved' | 'denied';
+  challenge_b64: string;
+  desktop_pub_spki_b64: string;
+  verification_code: string;
+  client_label: string;
+  ip_address: string;
+  expires_at: string;
+  slot_id?: string;
+  slot_label?: string;
+  phone_pub_spki_b64?: string;
+  encrypted_vmk_b64?: string;
+  iv_b64?: string;
 }

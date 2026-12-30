@@ -120,6 +120,19 @@ func (s *Store) migrate() error {
 		FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 	);
 
+	CREATE TABLE IF NOT EXISTS android_device_keys (
+		slot_id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		label TEXT NOT NULL,
+		device_model TEXT NOT NULL DEFAULT '',
+		strongbox_backed INTEGER NOT NULL DEFAULT 0,
+		pub_key_spki_b64 TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		last_used_at TEXT,
+		revoked INTEGER NOT NULL DEFAULT 0,
+		FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+	);
+
 	CREATE TABLE IF NOT EXISTS key_slots (
 		slot_id TEXT PRIMARY KEY,
 		vault_id TEXT NOT NULL,
@@ -532,6 +545,9 @@ func (s *Store) RevokeKeySlot(slotID string) (*model.KeySlotRecord, error) {
 	if slot.CredentialIDB64 != "" {
 		_, _ = s.db.Exec(`UPDATE webauthn_credentials SET revoked = 1 WHERE credential_id_b64 = ?`, slot.CredentialIDB64)
 	}
+	if slot.SlotType == evlt.SlotTypeAndroidDeviceKey {
+		_, _ = s.db.Exec(`UPDATE android_device_keys SET revoked = 1 WHERE slot_id = ?`, slot.SlotID)
+	}
 	return s.GetKeySlot(slotID)
 }
 
@@ -604,9 +620,11 @@ func (s *Store) listKeySlotsWhere(where string, args ...any) ([]model.KeySlotRec
 			ks.kdf_salt_b64, ks.wrapped_vmk_b64, ks.wrap_iv_b64,
 			ks.recovery_verified, ks.revoked, ks.created_at, ks.last_used_at, ks.revoked_at,
 			COALESCE(wc.aaguid, ''), COALESCE(wc.transports_json, '[]'),
-			COALESCE(wc.prf_supported, 0), COALESCE(wc.sign_count, 0)
+			COALESCE(wc.prf_supported, 0), COALESCE(wc.sign_count, 0),
+			COALESCE(adk.device_model, ''), COALESCE(adk.strongbox_backed, 0)
 		FROM key_slots ks
 		LEFT JOIN webauthn_credentials wc ON wc.credential_id_b64 = ks.credential_id_b64
+		LEFT JOIN android_device_keys adk ON adk.slot_id = ks.slot_id
 		WHERE ` + where + `
 		ORDER BY ks.revoked ASC, ks.created_at DESC`
 
@@ -619,7 +637,7 @@ func (s *Store) listKeySlotsWhere(where string, args ...any) ([]model.KeySlotRec
 	out := make([]model.KeySlotRecord, 0)
 	for rows.Next() {
 		var r model.KeySlotRecord
-		var rvInt, revInt, prfInt int
+		var rvInt, revInt, prfInt, sbInt int
 		var createdStr, transportsJSON string
 		var lastUsed, revokedAt sql.NullString
 		var signCount int64
@@ -629,12 +647,14 @@ func (s *Store) listKeySlotsWhere(where string, args ...any) ([]model.KeySlotRec
 			&r.KDFSaltB64, &r.WrappedVMKB64, &r.WrapIVB64,
 			&rvInt, &revInt, &createdStr, &lastUsed, &revokedAt,
 			&r.AAGUID, &transportsJSON, &prfInt, &signCount,
+			&r.DeviceModel, &sbInt,
 		); err != nil {
 			return nil, err
 		}
 		r.RecoveryVerified = rvInt != 0
 		r.Revoked = revInt != 0
 		r.PRFSupported = prfInt != 0 || r.SlotType == evlt.SlotTypeYubiKeyPRF
+		r.StrongBoxBacked = sbInt != 0
 		r.SignCount = uint32(signCount)
 		r.CreatedAt = parseTime(createdStr)
 		if lastUsed.Valid && lastUsed.String != "" {
@@ -717,6 +737,77 @@ func (s *Store) UpdateWebAuthnCredentialSignCount(credIDB64, rawCredJSON string,
 		rawCredJSON, signCount, now, credIDB64,
 	)
 	return err
+}
+
+// --- Android Hardware Device Keys ---
+
+func (s *Store) SaveAndroidDeviceKey(rec model.AndroidDeviceKeyRecord, vaultID string, slot evlt.KeySlot) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	sb := 0
+	if rec.StrongBoxBacked {
+		sb = 1
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO android_device_keys(slot_id, user_id, label, device_model, strongbox_backed, pub_key_spki_b64, created_at, revoked)
+		VALUES(?, ?, ?, ?, ?, ?, ?, 0)`,
+		rec.SlotID, rec.UserID, rec.Label, rec.DeviceModel, sb, rec.PubKeySPKIB64, now,
+	); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(`
+		INSERT INTO key_slots(
+			slot_id, vault_id, slot_type, label, key_fingerprint,
+			credential_id_b64, prf_salt_b64, kdf, kdf_iterations,
+			kdf_salt_b64, wrapped_vmk_b64, wrap_iv_b64,
+			recovery_verified, revoked, created_at
+		) VALUES(?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?, 0, 0, ?)`,
+		slot.SlotID, vaultID, slot.SlotType, slot.Label, slot.KeyFingerprint,
+		slot.CredentialIDB64, slot.KDF,
+		slot.KDFSaltB64, slot.WrappedVMKB64, slot.WrapIVB64, now,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) GetActiveAndroidDeviceKey(slotID, userID string) (*model.AndroidDeviceKeyRecord, error) {
+	var r model.AndroidDeviceKeyRecord
+	var sbInt, revInt int
+	var createdStr string
+	var lastUsed sql.NullString
+	err := s.db.QueryRow(`
+		SELECT slot_id, user_id, label, device_model, strongbox_backed, pub_key_spki_b64, created_at, last_used_at, revoked
+		FROM android_device_keys
+		WHERE slot_id = ? AND user_id = ? AND revoked = 0`,
+		slotID, userID,
+	).Scan(&r.SlotID, &r.UserID, &r.Label, &r.DeviceModel, &sbInt, &r.PubKeySPKIB64, &createdStr, &lastUsed, &revInt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.StrongBoxBacked = sbInt != 0
+	r.Revoked = revInt != 0
+	r.CreatedAt = parseTime(createdStr)
+	if lastUsed.Valid && lastUsed.String != "" {
+		t := parseTime(lastUsed.String)
+		r.LastUsedAt = &t
+	}
+	return &r, nil
+}
+
+func (s *Store) TouchAndroidDeviceKeyUsed(slotID string) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, _ = s.db.Exec(`UPDATE android_device_keys SET last_used_at = ? WHERE slot_id = ?`, now, slotID)
+	s.TouchKeySlotUsed(slotID)
 }
 
 // --- Archives ---
@@ -1029,6 +1120,12 @@ func (s *Store) GetDashboardSummary() (*model.DashboardSummary, error) {
 		WHERE revoked = 0 AND slot_type = ?`,
 		evlt.SlotTypeYubiKeyPRF).
 		Scan(&sum.PRFYubiKeys)
+
+	_ = s.db.QueryRow(`
+		SELECT COUNT(*) FROM key_slots
+		WHERE revoked = 0 AND slot_type = ?`,
+		evlt.SlotTypeAndroidDeviceKey).
+		Scan(&sum.ActiveAndroidKeys)
 
 	var rkVerifiedCount int
 	_ = s.db.QueryRow(`

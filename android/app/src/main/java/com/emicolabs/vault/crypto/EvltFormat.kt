@@ -24,6 +24,7 @@ object EvltConstants {
     const val SLOT_TYPE_YUBIKEY_PRF = "yubikey_prf"
     const val SLOT_TYPE_RECOVERY_KEY = "recovery_key"
     const val SLOT_TYPE_YUBIKEY_GATE_PASSPHRASE = "yubikey_gate_passphrase"
+    const val SLOT_TYPE_ANDROID_DEVICE_KEY = "android_device_key"
 
     const val KDF_HKDF_SHA256 = "HKDF-SHA256"
     const val KDF_PBKDF2_SHA256 = "PBKDF2-SHA256"
@@ -78,6 +79,9 @@ data class KeySlot(
                 require(kdfIterations >= EvltConstants.MIN_PBKDF2_ITERATIONS) {
                     "kdf_iterations $kdfIterations below minimum ${EvltConstants.MIN_PBKDF2_ITERATIONS}"
                 }
+            }
+            EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY -> {
+                require(kdf == EvltConstants.KDF_HKDF_SHA256) { "android_device_key slot must use HKDF-SHA256" }
             }
             else -> throw IllegalArgumentException("unsupported slot_type: $slotType")
         }

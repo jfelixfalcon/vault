@@ -78,6 +78,8 @@ data class KeySlotRecord(
     val prfSupported: Boolean,
     val signCount: Long,
     val recoveryVerified: Boolean,
+    val deviceModel: String,
+    val strongBoxBacked: Boolean,
     val revoked: Boolean,
     val createdAt: String,
     val lastUsedAt: String?,
@@ -91,6 +93,8 @@ data class KeySlotRecord(
             prfSupported = o.optBoolean("prf_supported", false),
             signCount = o.optLong("sign_count", 0L),
             recoveryVerified = o.optBoolean("recovery_verified", false),
+            deviceModel = o.optString("device_model", ""),
+            strongBoxBacked = o.optBoolean("strongbox_backed", false),
             revoked = o.optBoolean("revoked", false),
             createdAt = o.optString("created_at", ""),
             lastUsedAt = o.optString("last_used_at", "").ifEmpty { null },
@@ -199,6 +203,7 @@ data class DashboardSummary(
     val verifiedArchives: Int,
     val activeYubiKeys: Int,
     val prfYubiKeys: Int,
+    val activeAndroidKeys: Int,
     val activeRecoveryKeys: Int,
     val recoveryVerified: Boolean,
     val totalDownloads: Int,
@@ -214,6 +219,7 @@ data class DashboardSummary(
             verifiedArchives = o.optInt("verified_archives", 0),
             activeYubiKeys = o.optInt("active_yubikeys", 0),
             prfYubiKeys = o.optInt("prf_yubikeys", 0),
+            activeAndroidKeys = o.optInt("active_android_keys", 0),
             activeRecoveryKeys = o.optInt("active_recovery_keys", 0),
             recoveryVerified = o.optBoolean("recovery_verified", false),
             totalDownloads = o.optInt("total_downloads", 0),
@@ -257,3 +263,29 @@ data class TlsProbeResult(
     val validFrom: String,
     val validTo: String,
 )
+
+data class RemoteUnlockRequestItem(
+    val requestId: String,
+    val status: String,
+    val challengeB64: String,
+    val desktopPubSpkiB64: String,
+    val verificationCode: String,
+    val clientLabel: String,
+    val ipAddress: String,
+    val createdAt: String,
+    val expiresAt: String,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): RemoteUnlockRequestItem = RemoteUnlockRequestItem(
+            requestId = o.getString("request_id"),
+            status = o.optString("status", "pending"),
+            challengeB64 = o.getString("challenge_b64"),
+            desktopPubSpkiB64 = o.getString("desktop_pub_spki_b64"),
+            verificationCode = o.getString("verification_code"),
+            clientLabel = o.optString("client_label", "Desktop Browser"),
+            ipAddress = o.optString("ip_address", ""),
+            createdAt = o.optString("created_at", ""),
+            expiresAt = o.optString("expires_at", ""),
+        )
+    }
+}

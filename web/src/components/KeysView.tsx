@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Usb,
+  Smartphone,
   KeyRound,
   Plus,
   ShieldCheck,
@@ -93,7 +94,12 @@ export function KeysView({
   const [revokingId, setRevokingId] = useState('');
 
   const initialized = Boolean(vault?.initialized);
-  const activeYubiKeys = keySlots.filter((s) => !s.revoked && s.slot_type !== 'recovery_key');
+  const activeYubiKeys = keySlots.filter(
+    (s) => !s.revoked && (s.slot_type === 'yubikey_prf' || s.slot_type === 'yubikey_gate_passphrase')
+  );
+  const activeAndroidKeys = keySlots.filter(
+    (s) => !s.revoked && s.slot_type === 'android_device_key'
+  );
   const activeRecovery = keySlots.find((s) => !s.revoked && s.slot_type === 'recovery_key');
   const revokedSlots = keySlots.filter((s) => s.revoked);
 
@@ -358,10 +364,10 @@ export function KeysView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-slate-900 dark:text-neutral-100 tracking-tight">
-            YubiKeys &amp; Recovery Kit
+            Hardware Keys &amp; Recovery Kit
           </h2>
           <p className="text-sm text-slate-500 dark:text-neutral-400 mt-0.5">
-            Multi-slot envelope key management — enroll hardware YubiKeys and manage your printable offline fallback key.
+            Multi-slot envelope key management — enroll YubiKeys, hardware-backed Android phones, and manage your printable offline fallback key.
           </p>
         </div>
         {initialized && (
@@ -704,6 +710,83 @@ export function KeysView({
                         <div className="text-xs font-mono text-slate-500 dark:text-neutral-400 mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
                           <span>FP: {shortFP(slot.key_fingerprint)}</span>
                           <span>SignCount: {slot.sign_count}</span>
+                          <span>Last used: {formatRelativeTime(slot.last_used_at)}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={revokingId === slot.slot_id}
+                      onClick={() => handleRevokeSlot(slot)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 text-xs font-medium transition self-start sm:self-center cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Revoke
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Android Hardware Keys Section */}
+          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-slate-200/80 dark:border-neutral-800 shadow-2xs overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-neutral-800 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5">
+                <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-neutral-100">
+                    Android Hardware Keys ({activeAndroidKeys.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-neutral-400">
+                    StrongBox / TEE Keystore + Biometrics — unlock on phone offline or approve desktop browser unlock via E2EE ECDH.
+                  </p>
+                </div>
+              </div>
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-neutral-800 text-slate-600 dark:text-neutral-300">
+                Enroll from Vault Android App
+              </span>
+            </div>
+
+            {activeAndroidKeys.length === 0 ? (
+              <div className="p-8 text-center">
+                <p className="text-sm font-medium text-slate-700 dark:text-neutral-200">
+                  No Android phones enrolled as vault keys yet
+                </p>
+                <p className="text-xs text-slate-400 dark:text-neutral-500 mt-1 max-w-lg mx-auto">
+                  Open the <strong>Vault Android App</strong> on your phone, unlock your vault once, and tap{' '}
+                  <strong>Keys → Enroll This Phone</strong>. Your phone will seal a biometric hardware key in Android Keystore and appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-neutral-800">
+                {activeAndroidKeys.map((slot) => (
+                  <div
+                    key={slot.slot_id}
+                    className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 mt-0.5">
+                        <Smartphone className="w-4 h-4" />
+                      </span>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-neutral-100">
+                            {slot.label}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                              slot.strongbox_backed
+                                ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                                : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30'
+                            }`}
+                          >
+                            {slot.strongbox_backed ? 'StrongBox HSM · Biometric' : 'TEE Keystore · Biometric'}
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono text-slate-500 dark:text-neutral-400 mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
+                          {slot.device_model && <span>Model: {slot.device_model}</span>}
+                          <span>FP: {shortFP(slot.key_fingerprint)}</span>
                           <span>Last used: {formatRelativeTime(slot.last_used_at)}</span>
                         </div>
                       </div>

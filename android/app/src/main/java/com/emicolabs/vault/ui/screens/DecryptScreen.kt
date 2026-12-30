@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LockOpen
@@ -62,6 +63,7 @@ fun DecryptScreen(
     onBackToAuth: (() -> Unit)? = null,
     onPickEvltFile: (Uri) -> Unit,
     onDecryptWithSession: () -> Unit,
+    onDecryptWithAndroidKey: () -> Unit,
     onStartYubiKeyOfflineDecrypt: (YubiKeyTask.OfflineDecrypt) -> Unit,
     onDecryptWithRecoveryKey: (String) -> Unit,
     onExportSingleFile: (relPath: String, destUri: Uri) -> Unit,
@@ -200,6 +202,21 @@ fun DecryptScreen(
                             onClick = onDecryptWithSession,
                             modifier = Modifier.fillMaxWidth(),
                             icon = { Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    val localPhoneId = ui.localAndroidKey?.slotId
+                    val hasMatchingAndroidSlot = localPhoneId != null && header.keySlots.any {
+                        it.slotType == EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY && it.slotId == localPhoneId
+                    }
+                    if (hasMatchingAndroidSlot) {
+                        VaultPrimaryButton(
+                            text = "Unlock with This Phone (Biometrics · Offline)",
+                            enabled = !ui.busy,
+                            onClick = onDecryptWithAndroidKey,
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = { Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         )
                         Spacer(Modifier.height(8.dp))
                     }

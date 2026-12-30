@@ -87,9 +87,13 @@ type Server struct {
 	rateMu    sync.Mutex
 	rateState map[string]*rateWindow
 
-	waMu         sync.Mutex
-	waChallenges map[string]webAuthnChallenge
+	waMu          sync.Mutex
+	waChallenges  map[string]webAuthnChallenge
 	mfaChallenges map[string]mfaPending
+
+	devMu         sync.Mutex
+	devChallenges map[string]deviceKeyChallenge
+	remoteUnlocks map[string]*remoteUnlockRequest
 
 	uploadsMu sync.Mutex
 	uploads   map[string]*uploadSession
@@ -111,6 +115,8 @@ func New(st *store.Store, cfg Config) (*Server, error) {
 		rateState:     make(map[string]*rateWindow),
 		waChallenges:  make(map[string]webAuthnChallenge),
 		mfaChallenges: make(map[string]mfaPending),
+		devChallenges: make(map[string]deviceKeyChallenge),
+		remoteUnlocks: make(map[string]*remoteUnlockRequest),
 		uploads:       make(map[string]*uploadSession),
 	}
 	s.registerRoutes()
@@ -144,6 +150,17 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/webauthn/register/finish", s.requireAdmin(s.handleWebAuthnRegisterFinish))
 	s.mux.HandleFunc("POST /api/v1/webauthn/assert/begin", s.requireAdmin(s.handleWebAuthnAssertBegin))
 	s.mux.HandleFunc("POST /api/v1/webauthn/assert/finish", s.requireAdmin(s.handleWebAuthnAssertFinish))
+
+	// Android Hardware Keystore Device Keys & Zero-Knowledge Remote Desktop Unlock
+	s.mux.HandleFunc("POST /api/v1/device-keys/enroll/begin", s.requireAdmin(s.handleDeviceKeyEnrollBegin))
+	s.mux.HandleFunc("POST /api/v1/device-keys/enroll/finish", s.requireAdmin(s.handleDeviceKeyEnrollFinish))
+	s.mux.HandleFunc("POST /api/v1/device-keys/assert/begin", s.requireAdmin(s.handleDeviceKeyAssertBegin))
+	s.mux.HandleFunc("POST /api/v1/device-keys/assert/finish", s.requireAdmin(s.handleDeviceKeyAssertFinish))
+	s.mux.HandleFunc("POST /api/v1/device-unlock/request", s.requireAdmin(s.handleRemoteUnlockCreate))
+	s.mux.HandleFunc("GET /api/v1/device-unlock/pending", s.requireAdmin(s.handleRemoteUnlockListPending))
+	s.mux.HandleFunc("GET /api/v1/device-unlock/{id}", s.requireAdmin(s.handleRemoteUnlockGet))
+	s.mux.HandleFunc("POST /api/v1/device-unlock/{id}/approve", s.requireAdmin(s.handleRemoteUnlockApprove))
+	s.mux.HandleFunc("POST /api/v1/device-unlock/{id}/deny", s.requireAdmin(s.handleRemoteUnlockDeny))
 
 	// Dashboard, Server Info, Settings, SSE, Audit
 	s.mux.HandleFunc("GET /api/v1/dashboard", s.requireAdmin(s.handleDashboard))

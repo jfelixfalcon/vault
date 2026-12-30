@@ -49,7 +49,15 @@ export function DashboardView({
   const verifiedPct = totalArchives > 0 ? Math.round((verifiedArchives / totalArchives) * 100) : 100;
 
   const activeRecovery = keySlots.find((s) => !s.revoked && s.slot_type === 'recovery_key');
-  const activeYubiKeys = keySlots.filter((s) => !s.revoked && s.slot_type !== 'recovery_key');
+  const activeYubiKeys = keySlots.filter(
+    (s) => !s.revoked && (s.slot_type === 'yubikey_prf' || s.slot_type === 'yubikey_gate_passphrase')
+  );
+  const activeAndroidKeys = keySlots.filter(
+    (s) => !s.revoked && s.slot_type === 'android_device_key'
+  );
+  const totalHardwareKeys =
+    (summary?.active_yubikeys ?? activeYubiKeys.length) +
+    (summary?.active_android_keys ?? activeAndroidKeys.length);
 
   return (
     <div className="space-y-6">
@@ -109,22 +117,22 @@ export function DashboardView({
             Start Key Setup
           </button>
         </div>
-      ) : activeYubiKeys.length === 0 ? (
+      ) : activeYubiKeys.length === 0 && activeAndroidKeys.length === 0 ? (
         <div className="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 p-4 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
           <div className="flex-1 text-sm">
             <p className="font-medium text-amber-900 dark:text-amber-200">
-              No hardware YubiKey enrolled yet
+              No hardware key enrolled yet
             </p>
             <p className="text-amber-700 dark:text-amber-300/90 text-xs mt-0.5">
-              Enroll a primary (and optional backup) YubiKey for hardware-backed FIDO2 CTAP2 PRF encryption and single-tap vault unlock.
+              Enroll a YubiKey or your Android phone (StrongBox/TEE biometrics) for hardware-backed encryption and single-tap vault unlock.
             </p>
           </div>
           <button
             onClick={() => onNavigate('keys')}
             className="text-xs font-medium text-amber-800 dark:text-amber-300 hover:text-amber-950 dark:hover:text-amber-100 underline shrink-0 cursor-pointer"
           >
-            Enroll YubiKey
+            Enroll Key
           </button>
         </div>
       ) : !vaultUnlocked ? (
@@ -181,7 +189,7 @@ export function DashboardView({
         <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-slate-200/80 dark:border-neutral-800 p-5 shadow-2xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-neutral-400">
-              Hardware YubiKeys
+              Hardware Keys
             </span>
             <span className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
               <Usb className="w-4 h-4" />
@@ -189,12 +197,12 @@ export function DashboardView({
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-2xl font-semibold text-slate-900 dark:text-neutral-100">
-              {summary?.active_yubikeys ?? activeYubiKeys.length}
+              {totalHardwareKeys}
             </span>
             <span className="text-xs text-slate-500 dark:text-neutral-400">enrolled</span>
           </div>
           <p className="mt-2.5 text-xs text-slate-400 dark:text-neutral-500">
-            {summary?.prf_yubikeys ?? 0} CTAP2 PRF · FIDO2 hardware keys
+            {summary?.active_yubikeys ?? activeYubiKeys.length} YubiKey · {summary?.active_android_keys ?? activeAndroidKeys.length} Android HSM
           </p>
         </div>
 

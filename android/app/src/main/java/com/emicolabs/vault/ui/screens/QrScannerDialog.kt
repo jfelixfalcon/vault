@@ -54,6 +54,8 @@ import java.util.concurrent.Executors
  */
 @Composable
 fun QrScannerDialog(
+    title: String = "Scan Printed Recovery Kit QR",
+    subtitle: String = "Point your camera at the QR code on your printed EVK1 Emergency Recovery Kit. Decoded 100% locally on-device.",
     onScanned: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -85,13 +87,13 @@ fun QrScannerDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "Scan Printed Recovery Kit QR",
+                    title,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = c.textPrimary,
                 )
                 Text(
-                    "Point your camera at the QR code on your printed EVK1 Emergency Recovery Kit. Decoded 100% locally on-device.",
+                    subtitle,
                     fontSize = 12.sp,
                     color = c.textSecondary,
                 )

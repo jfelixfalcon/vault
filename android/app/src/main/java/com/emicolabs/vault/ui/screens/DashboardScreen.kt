@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Nfc
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ fun DashboardScreen(
     ui: VaultUiState,
     onOpenUnlock: () -> Unit,
     onLockVault: () -> Unit,
+    onScanDesktopUnlockQr: () -> Unit,
     onGoDrives: () -> Unit,
     onGoDecrypt: () -> Unit,
     onGoKeys: () -> Unit,
@@ -56,7 +58,14 @@ fun DashboardScreen(
 ) {
     val c = LocalVaultColors.current
     val initialized = ui.vault?.initialized == true
-    val activeYubiKeys = ui.keySlots.filter { !it.revoked && it.slot.slotType != EvltConstants.SLOT_TYPE_RECOVERY_KEY }
+    val activeYubiKeys = ui.keySlots.filter {
+        !it.revoked && (it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_PRF ||
+            it.slot.slotType == EvltConstants.SLOT_TYPE_YUBIKEY_GATE_PASSPHRASE)
+    }
+    val activeAndroidKeys = ui.keySlots.filter {
+        !it.revoked && it.slot.slotType == EvltConstants.SLOT_TYPE_ANDROID_DEVICE_KEY
+    }
+    val thisPhoneEnrolled = activeAndroidKeys.any { it.slot.slotId == ui.localAndroidKey?.slotId }
     val activeRecovery = ui.keySlots.firstOrNull { !it.revoked && it.slot.slotType == EvltConstants.SLOT_TYPE_RECOVERY_KEY }
 
     LazyColumn(
@@ -156,22 +165,32 @@ fun DashboardScreen(
 
         // Quick Actions Row
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                VaultPrimaryButton(
-                    text = "Encrypt Drive",
-                    onClick = if (initialized && ui.vaultUnlocked) onGoDrives else if (initialized) onOpenUnlock else onGoKeys,
-                    modifier = Modifier.weight(1f),
-                    icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                )
-                VaultOutlineButton(
-                    text = "Local Decrypt",
-                    onClick = onGoDecrypt,
-                    modifier = Modifier.weight(1f),
-                    icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    VaultPrimaryButton(
+                        text = "Encrypt Drive",
+                        onClick = if (initialized && ui.vaultUnlocked) onGoDrives else if (initialized) onOpenUnlock else onGoKeys,
+                        modifier = Modifier.weight(1f),
+                        icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                    VaultOutlineButton(
+                        text = "Local Decrypt",
+                        onClick = onGoDecrypt,
+                        modifier = Modifier.weight(1f),
+                        icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                }
+                if (thisPhoneEnrolled) {
+                    VaultOutlineButton(
+                        text = "Unlock Desktop Browser (Scan QR)",
+                        onClick = onScanDesktopUnlockQr,
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                }
             }
         }
 
@@ -187,9 +206,9 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                     )
                     KpiCard(
-                        title = "YUBIKEYS",
-                        value = "${activeYubiKeys.size}",
-                        sub = "${ui.summary?.prfYubiKeys ?: activeYubiKeys.count { it.prfSupported }} CTAP2 PRF",
+                        title = "HARDWARE KEYS",
+                        value = "${activeYubiKeys.size + activeAndroidKeys.size}",
+                        sub = "${activeYubiKeys.size} YubiKey · ${activeAndroidKeys.size} Android",
                         icon = Icons.Rounded.Nfc,
                         modifier = Modifier.weight(1f),
                     )

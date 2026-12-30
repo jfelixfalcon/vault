@@ -250,7 +250,9 @@ export default function App() {
 
   const vaultUnlocked = Boolean(vmkRef.current);
   const activeKeyCount = keySlots.filter((s) => !s.revoked).length;
-  const hasYubiKeys = keySlots.some((s) => !s.revoked && s.slot_type !== 'recovery_key');
+  const hasYubiKeys = keySlots.some(
+    (s) => !s.revoked && (s.slot_type === 'yubikey_prf' || s.slot_type === 'yubikey_gate_passphrase')
+  );
 
   const navItems: { id: Tab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'dashboard', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -263,7 +265,7 @@ export default function App() {
     { id: 'decrypt', label: 'Local Decryptor', icon: <FileKey2 className="w-4 h-4" /> },
     {
       id: 'keys',
-      label: 'YubiKeys & Recovery',
+      label: 'Keys & Recovery',
       icon: <KeyRound className="w-4 h-4" />,
       badge: activeKeyCount,
     },

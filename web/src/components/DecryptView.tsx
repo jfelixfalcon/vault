@@ -3,6 +3,7 @@ import {
   FileKey2,
   Upload,
   Usb,
+  Smartphone,
   KeyRound,
   Unlock,
   CheckCircle2,
@@ -352,6 +353,8 @@ export function DecryptView({
                     <div className="flex items-center gap-2 min-w-0">
                       {s.slot_type === 'recovery_key' ? (
                         <KeyRound className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      ) : s.slot_type === 'android_device_key' ? (
+                        <Smartphone className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                       ) : (
                         <Usb className="w-3.5 h-3.5 text-indigo-500 dark:text-neutral-300 shrink-0" />
                       )}

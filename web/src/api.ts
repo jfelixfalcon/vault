@@ -7,6 +7,8 @@ import type {
   EvltHeader,
   KeySlot,
   KeySlotRecord,
+  RemoteUnlockCreateResponse,
+  RemoteUnlockStatusResponse,
   ServerInfo,
   UserProfile,
   VaultState,
@@ -102,6 +104,22 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    }),
+
+  // Cross-Device Android Remote Unlock (Zero-Knowledge Ephemeral ECDH P-256)
+  createRemoteUnlock: (desktop_pub_spki_b64: string, client_label: string) =>
+    request<RemoteUnlockCreateResponse>('/api/v1/device-unlock/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ desktop_pub_spki_b64, client_label }),
+    }),
+  getRemoteUnlock: (id: string, claim = false) =>
+    request<RemoteUnlockStatusResponse>(
+      `/api/v1/device-unlock/${encodeURIComponent(id)}${claim ? '?claim=1' : ''}`
+    ),
+  denyRemoteUnlock: (id: string) =>
+    request<{ status: string }>(`/api/v1/device-unlock/${encodeURIComponent(id)}/deny`, {
+      method: 'POST',
     }),
 
   // Vault State & Keys
