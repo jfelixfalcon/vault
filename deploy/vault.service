@@ -1,0 +1,37 @@
+[Unit]
+Description=Vault Zero-Knowledge Hardware Drive Vault Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vault
+Group=vault
+WorkingDirectory=/var/lib/vault
+ExecStart=/usr/local/bin/vault-server \
+  --listen 127.0.0.1:8445 \
+  --data-dir /var/lib/vault \
+  --storage-dir /var/lib/vault/storage \
+  --cli-dir /var/lib/vault/cli \
+  --server-url https://vault.emicolabs.com \
+  --rp-id vault.emicolabs.com \
+  --rp-origin https://vault.emicolabs.com \
+  --tls-hosts vault.emicolabs.com
+EnvironmentFile=-/etc/vault/server.env
+Restart=always
+RestartSec=5
+
+# Systemd security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/vault
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

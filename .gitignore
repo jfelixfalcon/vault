@@ -1,0 +1,19 @@
+# Build artifacts
+/dist/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/node_modules/
+/web/tsconfig.tsbuildinfo
+
+# Local runtime data & encrypted storage
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.evlt
+*.evlt.part
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.env
