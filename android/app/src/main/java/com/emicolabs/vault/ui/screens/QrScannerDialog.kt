@@ -38,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.emicolabs.vault.ui.theme.LocalSuppressBackgroundLock
 import com.emicolabs.vault.ui.theme.LocalVaultColors
 import com.emicolabs.vault.ui.theme.VaultOutlineButton
 import com.google.zxing.BarcodeFormat
@@ -62,6 +63,7 @@ fun QrScannerDialog(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val c = LocalVaultColors.current
+    val suppressAutoLock = LocalSuppressBackgroundLock.current
 
     var hasPermission by remember {
         mutableStateOf(
@@ -73,7 +75,10 @@ fun QrScannerDialog(
         hasPermission = granted
     }
     LaunchedEffect(Unit) {
-        if (!hasPermission) permLauncher.launch(Manifest.permission.CAMERA)
+        if (!hasPermission) {
+            suppressAutoLock()
+            permLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 
     Dialog(onDismissRequest = onDismiss) {

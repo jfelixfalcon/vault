@@ -152,6 +152,7 @@ private val DarkExtended = VaultExtendedColors(
 )
 
 val LocalVaultColors = staticCompositionLocalOf { LightExtended }
+val LocalSuppressBackgroundLock = staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
 fun VaultTheme(

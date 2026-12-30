@@ -50,6 +50,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.emicolabs.vault.crypto.EvltConstants
 import com.emicolabs.vault.crypto.shortFingerprint
 import com.emicolabs.vault.state.RecoveryKitDraft
+import com.emicolabs.vault.ui.theme.LocalSuppressBackgroundLock
 import com.emicolabs.vault.ui.theme.LocalVaultColors
 import com.emicolabs.vault.ui.theme.VaultOutlineButton
 import com.emicolabs.vault.ui.theme.VaultPrimaryButton
@@ -67,6 +68,7 @@ fun RecoveryKitDialog(
 ) {
     val context = LocalContext.current
     val c = LocalVaultColors.current
+    val suppressAutoLock = LocalSuppressBackgroundLock.current
     val blocks = remember(draft.formattedKey) { draft.formattedKey.split("-").drop(1) }
     val expectedChallenge = remember(blocks) { "${blocks.getOrElse(2) { "" }}-${blocks.getOrElse(13) { "" }}" }
     val qrBitmap = remember(draft.formattedKey) { renderQrBitmap(draft.formattedKey, 360) }
@@ -192,7 +194,10 @@ fun RecoveryKitDialog(
                 ) {
                     VaultPrimaryButton(
                         text = "Print / Save PDF",
-                        onClick = { printRecoveryKitSheet(context, draft, qrBitmap) },
+                        onClick = {
+                            suppressAutoLock()
+                            printRecoveryKitSheet(context, draft, qrBitmap)
+                        },
                         modifier = Modifier.weight(1f),
                         icon = { Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )

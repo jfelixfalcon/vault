@@ -160,6 +160,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     /** Ephemeral 32-byte Vault Master Key kept ONLY in volatile RAM; zeroized on lock/background/clear. */
     @Volatile
     private var vmk: ByteArray? = null
+    @Volatile
+    private var suppressNextBackgroundLock = false
     private var lastActivityMs: Long = System.currentTimeMillis()
     private var autoLockJob: Job? = null
     private var remoteUnlockPollJob: Job? = null
@@ -226,7 +228,18 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         lastActivityMs = System.currentTimeMillis()
     }
 
+    /**
+     * Suppresses the immediate `lockOnBackground` trigger for one transient system activity
+     * launched by Vault (SAF file/folder picker, CreateDocument, Print dialog, permission prompt,
+     * or Biometric/Device Credential prompt). Automatically re-armed when the app resumes.
+     */
+    fun suppressNextBackgroundLock() {
+        suppressNextBackgroundLock = true
+    }
+
     fun onAppForegrounded() {
+        suppressNextBackgroundLock = false
+        touchActivity()
         _ui.update {
             it.copy(
                 localAndroidKey = deviceKeyManager.loadLocalKey(),
@@ -238,6 +251,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppBackgrounded() {
         stopRemoteUnlockPoller()
+        if (suppressNextBackgroundLock) {
+            return
+        }
         if (prefs.lockOnBackground && vmk != null) {
             lockVault()
         }

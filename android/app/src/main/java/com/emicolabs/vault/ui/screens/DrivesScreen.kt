@@ -1,6 +1,7 @@
 package com.emicolabs.vault.ui.screens
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -54,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import com.emicolabs.vault.crypto.formatBytes
 import com.emicolabs.vault.network.ArchiveRecord
 import com.emicolabs.vault.state.VaultUiState
+import com.emicolabs.vault.ui.theme.LocalSuppressBackgroundLock
 import com.emicolabs.vault.ui.theme.LocalVaultColors
 import com.emicolabs.vault.ui.theme.VaultCard
 import com.emicolabs.vault.ui.theme.VaultOutlineButton
@@ -74,6 +76,7 @@ fun DrivesScreen(
     onShredArchive: (String) -> Unit,
 ) {
     val c = LocalVaultColors.current
+    val suppressAutoLock = LocalSuppressBackgroundLock.current
     val initialized = ui.vault?.initialized == true
     val activeSlotIds = ui.keySlots.filter { !it.revoked }.map { it.slot.slotId }.toSet()
 
@@ -294,6 +297,7 @@ fun DrivesScreen(
                                 enabled = !ui.busy,
                                 onClick = {
                                     pendingDownloadArchive = arc
+                                    suppressAutoLock()
                                     saveLauncher.launch("vault-${arc.id.take(8)}.evlt")
                                 },
                                 icon = { Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp)) },
@@ -371,6 +375,7 @@ private fun EncryptDriveMobileDialog(
     onStartFiles: (List<Uri>, String, String, Boolean) -> Unit,
 ) {
     val c = LocalVaultColors.current
+    val suppressAutoLock = LocalSuppressBackgroundLock.current
     val context = LocalContext.current
     var label by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -392,7 +397,18 @@ private fun EncryptDriveMobileDialog(
             selectedFiles = uris
             selectedFolder = null
             if (label.isBlank()) {
-                label = if (uris.size == 1) "Encrypted File" else "${uris.size} Encrypted Files"
+                label = if (uris.size == 1) {
+                    var pickedName = ""
+                    context.contentResolver.query(uris[0], arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+                        if (cur.moveToFirst()) {
+                            val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) pickedName = cur.getString(idx).orEmpty()
+                        }
+                    }
+                    pickedName.ifBlank { "Encrypted File" }
+                } else {
+                    "${uris.size} Encrypted Files"
+                }
             }
         }
     }
@@ -421,13 +437,19 @@ private fun EncryptDriveMobileDialog(
                 ) {
                     VaultOutlineButton(
                         text = "Pick Drive / Folder",
-                        onClick = { folderPicker.launch(null) },
+                        onClick = {
+                            suppressAutoLock()
+                            folderPicker.launch(null)
+                        },
                         modifier = Modifier.weight(1f),
                         icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )
                     VaultOutlineButton(
                         text = "Pick Files",
-                        onClick = { filesPicker.launch(arrayOf("*/*")) },
+                        onClick = {
+                            suppressAutoLock()
+                            filesPicker.launch(arrayOf("*/*"))
+                        },
                         modifier = Modifier.weight(1f),
                         icon = { Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )

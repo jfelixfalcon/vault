@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ import com.emicolabs.vault.ui.screens.KeysScreen
 import com.emicolabs.vault.ui.screens.QrScannerDialog
 import com.emicolabs.vault.ui.screens.RecoveryKitDialog
 import com.emicolabs.vault.ui.screens.YubiKeyPromptDialog
+import com.emicolabs.vault.ui.theme.LocalSuppressBackgroundLock
 import com.emicolabs.vault.ui.theme.LocalVaultColors
 import com.emicolabs.vault.ui.theme.VaultBanner
 import com.emicolabs.vault.ui.theme.VaultOutlineButton
@@ -107,6 +109,7 @@ class MainActivity : FragmentActivity() {
         onSuccess: () -> Unit,
     ) {
         biometricInProgress = true
+        vm.suppressNextBackgroundLock()
         AndroidDeviceKeyManager.authenticateBiometric(
             activity = this,
             title = title,
@@ -148,6 +151,7 @@ class MainActivity : FragmentActivity() {
                 }
 
             VaultTheme(themeMode = ui.themeMode) {
+                CompositionLocalProvider(LocalSuppressBackgroundLock provides vm::suppressNextBackgroundLock) {
                 val c = LocalVaultColors.current
 
                 Box(
@@ -373,6 +377,7 @@ class MainActivity : FragmentActivity() {
                             onConfirm = vm::confirmSealRecoveryDraft,
                         )
                     }
+                }
                 }
             }
         }

@@ -50,6 +50,7 @@ import com.emicolabs.vault.crypto.formatBytes
 import com.emicolabs.vault.crypto.shortFingerprint
 import com.emicolabs.vault.state.VaultUiState
 import com.emicolabs.vault.state.YubiKeyTask
+import com.emicolabs.vault.ui.theme.LocalSuppressBackgroundLock
 import com.emicolabs.vault.ui.theme.LocalVaultColors
 import com.emicolabs.vault.ui.theme.VaultCard
 import com.emicolabs.vault.ui.theme.VaultOutlineButton
@@ -71,6 +72,7 @@ fun DecryptScreen(
     onClearAndWipe: () -> Unit,
 ) {
     val c = LocalVaultColors.current
+    val suppressAutoLock = LocalSuppressBackgroundLock.current
     val ld = ui.localDecrypt
     var recoveryInput by remember { mutableStateOf("") }
     var showQrScanner by remember { mutableStateOf(false) }
@@ -139,7 +141,10 @@ fun DecryptScreen(
                 Spacer(Modifier.height(10.dp))
                 VaultPrimaryButton(
                     text = if (ld.sourceName.isNotBlank()) "Pick Another .evlt File" else "Select .evlt File",
-                    onClick = { openEvltLauncher.launch(arrayOf("*/*")) },
+                    onClick = {
+                        suppressAutoLock()
+                        openEvltLauncher.launch(arrayOf("*/*"))
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     icon = { Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 )
@@ -299,7 +304,10 @@ fun DecryptScreen(
                         VaultPrimaryButton(
                             text = "Extract All to Folder",
                             enabled = !ui.busy,
-                            onClick = { exportFolderLauncher.launch(null) },
+                            onClick = {
+                                suppressAutoLock()
+                                exportFolderLauncher.launch(null)
+                            },
                             modifier = Modifier.weight(1.3f),
                             icon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         )
@@ -350,6 +358,7 @@ fun DecryptScreen(
                         }
                         TextButton(onClick = {
                             pendingExportRelPath = f.path
+                            suppressAutoLock()
                             saveSingleLauncher.launch(f.path.substringAfterLast('/'))
                         }) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
