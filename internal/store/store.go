@@ -804,6 +804,33 @@ func (s *Store) GetActiveAndroidDeviceKey(slotID, userID string) (*model.Android
 	return &r, nil
 }
 
+func (s *Store) GetActiveAndroidDeviceKeyBySlotID(slotID string) (*model.AndroidDeviceKeyRecord, error) {
+	var r model.AndroidDeviceKeyRecord
+	var sbInt, revInt int
+	var createdStr string
+	var lastUsed sql.NullString
+	err := s.db.QueryRow(`
+		SELECT slot_id, user_id, label, device_model, strongbox_backed, pub_key_spki_b64, created_at, last_used_at, revoked
+		FROM android_device_keys
+		WHERE slot_id = ? AND revoked = 0`,
+		slotID,
+	).Scan(&r.SlotID, &r.UserID, &r.Label, &r.DeviceModel, &sbInt, &r.PubKeySPKIB64, &createdStr, &lastUsed, &revInt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.StrongBoxBacked = sbInt != 0
+	r.Revoked = revInt != 0
+	r.CreatedAt = parseTime(createdStr)
+	if lastUsed.Valid && lastUsed.String != "" {
+		t := parseTime(lastUsed.String)
+		r.LastUsedAt = &t
+	}
+	return &r, nil
+}
+
 func (s *Store) TouchAndroidDeviceKeyUsed(slotID string) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, _ = s.db.Exec(`UPDATE android_device_keys SET last_used_at = ? WHERE slot_id = ?`, now, slotID)

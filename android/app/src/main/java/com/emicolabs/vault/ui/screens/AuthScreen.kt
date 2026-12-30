@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Nfc
@@ -63,6 +64,7 @@ fun AuthScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onUpdateServer: (String) -> Unit,
     onSubmitAuth: (username: String, password: String, isSetup: Boolean) -> Unit,
+    onAndroidBiometricLogin: () -> Unit,
     onYubiKeyLogin: (username: String) -> Unit,
     onOpenOfflineDecrypt: () -> Unit,
     onApproveTlsPin: (TlsProbeResult) -> Unit,
@@ -72,6 +74,7 @@ fun AuthScreen(
     val c = LocalVaultColors.current
     val setupRequired = ui.auth?.setupRequired == true
     val hasYubiKeys = ui.auth?.hasYubiKeys == true
+    val hasLocalAndroidKey = ui.localAndroidKey != null && ui.biometricAvailable
 
     var serverInput by remember(ui.serverUrl) { mutableStateOf(ui.serverUrl) }
     var editingServer by remember { mutableStateOf(false) }
@@ -215,13 +218,35 @@ fun AuthScreen(
                         Text("Connecting to ${ui.serverUrl}...", fontSize = 13.sp, color = c.textSecondary)
                     }
                 } else {
-                    if (!setupRequired && hasYubiKeys) {
-                        VaultOutlineButton(
-                            text = "Sign in with YubiKey (NFC / USB-C)",
-                            onClick = { onYubiKeyLogin(username.trim()) },
-                            modifier = Modifier.fillMaxWidth(),
-                            icon = { Icon(Icons.Rounded.Nfc, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        )
+                    if (!setupRequired && (hasLocalAndroidKey || hasYubiKeys)) {
+                        if (hasLocalAndroidKey) {
+                            VaultPrimaryButton(
+                                text = if (ui.busy) "Authenticating..." else "Sign In & Unlock with Biometrics",
+                                enabled = !ui.busy,
+                                onClick = onAndroidBiometricLogin,
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = { Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            )
+                            Text(
+                                "${ui.localAndroidKey!!.label} · ${if (ui.localAndroidKey.strongBoxBacked) "StrongBox HSM" else "TEE Keystore"}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = c.emeraldText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                            )
+                            if (hasYubiKeys) Spacer(Modifier.height(8.dp))
+                        }
+                        if (hasYubiKeys) {
+                            VaultOutlineButton(
+                                text = "Sign in with YubiKey (NFC / USB-C)",
+                                onClick = { onYubiKeyLogin(username.trim()) },
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = { Icon(Icons.Rounded.Nfc, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

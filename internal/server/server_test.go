@@ -648,11 +648,61 @@ func TestAndroidDeviceKeyEnrollAssertAndRemoteECDHUnlock(t *testing.T) {
 		t.Fatalf("expected denied status, got %d: %s", claimDeny.Code, claimDeny.Body.String())
 	}
 
+	// 5b. Test Passwordless Android Hardware Biometric Sign-In (without session cookies!)
+	lbRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/login/begin", map[string]string{
+		"slot_id": slotID,
+	}, nil)
+	if lbRR.Code != http.StatusOK {
+		t.Fatalf("device login begin failed (%d): %s", lbRR.Code, lbRR.Body.String())
+	}
+	var loginBegin struct {
+		ChallengeID  string `json:"challenge_id"`
+		ChallengeB64 string `json:"challenge_b64"`
+	}
+	_ = json.Unmarshal(lbRR.Body.Bytes(), &loginBegin)
+
+	// Forged signature MUST be rejected 401
+	badLoginRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/login/finish", map[string]string{
+		"challenge_id":  loginBegin.ChallengeID,
+		"slot_id":       slotID,
+		"signature_b64": signWithDevice("forged-login"),
+	}, nil)
+	if badLoginRR.Code != http.StatusUnauthorized {
+		t.Fatalf("expected forged device login 401, got %d", badLoginRR.Code)
+	}
+
+	// Valid hardware signature mints session cookie + returns key_slot & vault for 1-tap unlock
+	lbRR2 := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/login/begin", map[string]string{
+		"slot_id": slotID,
+	}, nil)
+	_ = json.Unmarshal(lbRR2.Body.Bytes(), &loginBegin)
+	loginMsg := fmt.Sprintf("evlt-v1-device-login:%s:%s", loginBegin.ChallengeB64, slotID)
+	lfRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/login/finish", map[string]string{
+		"challenge_id":  loginBegin.ChallengeID,
+		"slot_id":       slotID,
+		"signature_b64": signWithDevice(loginMsg),
+	}, nil)
+	if lfRR.Code != http.StatusOK {
+		t.Fatalf("valid device login finish failed (%d): %s", lfRR.Code, lfRR.Body.String())
+	}
+	devCookies := lfRR.Result().Cookies()
+	if len(devCookies) == 0 {
+		t.Fatalf("expected session cookie from Android device login")
+	}
+	// Verify minted session cookie accesses authenticated dashboard
+	devDashRR := doJSON(t, h, http.MethodGet, "/api/v1/dashboard", nil, devCookies)
+	if devDashRR.Code != http.StatusOK {
+		t.Fatalf("device login session failed auth check (%d)", devDashRR.Code)
+	}
+
 	// 6. Test Revocation disables Android device key immediately
 	if revRR := doJSON(t, h, http.MethodDelete, "/api/v1/vault/key-slots/"+slotID, nil, cookies); revRR.Code != http.StatusOK {
 		t.Fatalf("revoke failed (%d): %s", revRR.Code, revRR.Body.String())
 	}
 	if afterRevRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/assert/begin", map[string]string{"slot_id": slotID}, cookies); afterRevRR.Code != http.StatusNotFound {
 		t.Fatalf("expected revoked key assert to fail 404, got %d", afterRevRR.Code)
+	}
+	if afterRevLoginRR := doJSON(t, h, http.MethodPost, "/api/v1/device-keys/login/begin", map[string]string{"slot_id": slotID}, nil); afterRevLoginRR.Code != http.StatusNotFound {
+		t.Fatalf("expected revoked key login to fail 404, got %d", afterRevLoginRR.Code)
 	}
 }

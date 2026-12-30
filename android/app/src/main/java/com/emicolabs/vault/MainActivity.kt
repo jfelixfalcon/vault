@@ -211,6 +211,14 @@ class MainActivity : FragmentActivity() {
                                 onThemeChange = vm::setThemeMode,
                                 onUpdateServer = { vm.updateServerConnection(it, clearPin = true) },
                                 onSubmitAuth = vm::submitSetupOrLogin,
+                                onAndroidBiometricLogin = {
+                                    promptBiometric(
+                                        title = "Sign In & Unlock Vault",
+                                        subtitle = "Confirm biometrics to sign in and unlock your Zero-Knowledge Vault",
+                                    ) {
+                                        vm.loginWithAndroidDeviceKey(autoUnlockVault = true)
+                                    }
+                                },
                                 onYubiKeyLogin = { user ->
                                     currentPinState.value = ""
                                     vm.startYubiKeyTask(YubiKeyTask.Login(user.ifBlank { "admin" }, null))

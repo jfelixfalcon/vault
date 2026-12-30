@@ -36,6 +36,7 @@ import com.emicolabs.vault.network.ServerInfo
 import com.emicolabs.vault.network.TlsProbeResult
 import com.emicolabs.vault.network.UntrustedServerCertificateException
 import com.emicolabs.vault.network.VaultApiClient
+import com.emicolabs.vault.network.VaultApiException
 import com.emicolabs.vault.network.VaultState
 import com.yubico.yubikit.core.YubiKeyDevice
 import kotlinx.coroutines.Dispatchers
@@ -527,6 +528,78 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private fun stopRemoteUnlockPoller() {
         remoteUnlockPollJob?.cancel()
         remoteUnlockPollJob = null
+    }
+
+    /**
+     * Passwordless 1-tap Sign-In + Vault Unlock using this Android phone's hardware ECDSA P-256
+     * and AES-256-GCM Keystore keys. Call immediately after BiometricPrompt succeeds.
+     */
+    fun loginWithAndroidDeviceKey(autoUnlockVault: Boolean = true) {
+        val local = deviceKeyManager.loadLocalKey()
+        if (local == null) {
+            _ui.update { it.copy(error = "This phone is not enrolled as an Android hardware key yet.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null) }
+            try {
+                val (challengeId, challengeB64) = withContext(Dispatchers.IO) {
+                    api.deviceKeyLoginBegin(local.slotId)
+                }
+                val sigB64 = withContext(Dispatchers.Default) {
+                    deviceKeyManager.signMessage(local.slotId, "evlt-v1-device-login:$challengeB64:${local.slotId}")
+                }
+                val res = withContext(Dispatchers.IO) {
+                    api.deviceKeyLoginFinish(challengeId, local.slotId, sigB64)
+                }
+
+                // Unwrap VMK inside the same biometric auth window for seamless 1-tap sign-in + unlock!
+                var unlockedVmk: ByteArray? = null
+                if (autoUnlockVault && res.keySlot != null && res.vault != null && res.vault.vaultId == local.vaultId) {
+                    unlockedVmk = withContext(Dispatchers.Default) {
+                        val candidate = deviceKeyManager.unwrapVmk(res.keySlot.slot, res.vault.vaultId)
+                        if (!res.vault.vmkCheckB64.isNullOrBlank() && !res.vault.vmkCheckIvB64.isNullOrBlank()) {
+                            if (!EvltCrypto.verifyVmkCheck(candidate, res.vault.vaultId, res.vault.vmkCheckB64, res.vault.vmkCheckIvB64)) {
+                                candidate.fill(0)
+                                throw SecurityException("Unwrapped VMK failed sentinel check")
+                            }
+                        }
+                        candidate
+                    }
+                }
+
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        auth = it.auth?.copy(authenticated = true, username = res.username, user = res.user)
+                            ?: AuthStatus(false, true, res.username, res.user, res.vault?.initialized == true, false, false),
+                        vault = res.vault ?: it.vault,
+                        banner = if (unlockedVmk != null) "Signed in & unlocked via Android biometrics!" else "Signed in via Android biometrics!",
+                    )
+                }
+                if (unlockedVmk != null) {
+                    setUnlockedVmk(unlockedVmk, "Android Key · ${res.keySlot?.slot?.label ?: local.label}")
+                }
+                refreshAll()
+            } catch (e: UntrustedServerCertificateException) {
+                _ui.update { it.copy(busy = false, tlsPrompt = e.probe) }
+            } catch (e: VaultApiException) {
+                if (e.statusCode == 404) {
+                    deviceKeyManager.clearLocalEnrollment()
+                    _ui.update {
+                        it.copy(
+                            busy = false,
+                            localAndroidKey = null,
+                            error = "This phone's hardware key was revoked on the server. Sign in with your password or YubiKey.",
+                        )
+                    }
+                } else {
+                    _ui.update { it.copy(busy = false, error = e.message ?: "Biometric sign-in failed") }
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(busy = false, error = e.message ?: "Biometric sign-in failed") }
+            }
+        }
     }
 
     /** Enrolls this Android phone into StrongBox/TEE Keystore. Call immediately after BiometricPrompt succeeds. */

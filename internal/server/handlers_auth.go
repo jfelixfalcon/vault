@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"vault/internal/crypto"
+	"vault/internal/evlt"
 	"vault/internal/store"
 )
 
@@ -32,11 +33,14 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 
 	vs, _ := s.store.GetVaultState()
 	hasYubiKey := false
+	hasAndroidKey := false
 	if slots, err := s.store.ListKeySlots(false); err == nil {
 		for _, sl := range slots {
-			if sl.CredentialIDB64 != "" {
+			switch sl.SlotType {
+			case evlt.SlotTypeYubiKeyPRF, evlt.SlotTypeYubiKeyGatePassphrase:
 				hasYubiKey = true
-				break
+			case evlt.SlotTypeAndroidDeviceKey:
+				hasAndroidKey = true
 			}
 		}
 	}
@@ -48,6 +52,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"user":                  userProfile,
 		"vault_initialized":     vs != nil && vs.Initialized,
 		"has_yubikeys":          hasYubiKey,
+		"has_android_keys":      hasAndroidKey,
 		"require_yubikey_login": vs != nil && vs.RequireYubiKeyLogin && hasYubiKey,
 	})
 }

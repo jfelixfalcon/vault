@@ -218,6 +218,32 @@ class VaultApiClient(
 
     // --- Android Hardware Device Keys & E2EE Desktop Remote Unlock ---
 
+    data class DeviceLoginResponse(
+        val username: String,
+        val user: UserProfile?,
+        val keySlot: KeySlotRecord?,
+        val vault: VaultState?,
+    )
+
+    fun deviceKeyLoginBegin(slotId: String): Pair<String, String> {
+        val res = postJson("/api/v1/device-keys/login/begin", JSONObject().put("slot_id", slotId))
+        return res.getString("challenge_id") to res.getString("challenge_b64")
+    }
+
+    fun deviceKeyLoginFinish(challengeId: String, slotId: String, signatureB64: String): DeviceLoginResponse {
+        val body = JSONObject()
+            .put("challenge_id", challengeId)
+            .put("slot_id", slotId)
+            .put("signature_b64", signatureB64)
+        val res = postJson("/api/v1/device-keys/login/finish", body)
+        return DeviceLoginResponse(
+            username = res.optString("username", ""),
+            user = UserProfile.fromJson(res.optJSONObject("user")),
+            keySlot = res.optJSONObject("key_slot")?.let { KeySlotRecord.fromJson(it) },
+            vault = res.optJSONObject("vault")?.let { VaultState.fromJson(it) },
+        )
+    }
+
     fun deviceKeyEnrollBegin(): Pair<String, String> {
         val res = postJson("/api/v1/device-keys/enroll/begin", JSONObject())
         return res.getString("challenge_id") to res.getString("challenge_b64")

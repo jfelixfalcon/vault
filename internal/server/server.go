@@ -152,6 +152,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/webauthn/assert/finish", s.requireAdmin(s.handleWebAuthnAssertFinish))
 
 	// Android Hardware Keystore Device Keys & Zero-Knowledge Remote Desktop Unlock
+	s.mux.HandleFunc("POST /api/v1/device-keys/login/begin", s.handleDeviceKeyLoginBegin)
+	s.mux.HandleFunc("POST /api/v1/device-keys/login/finish", s.handleDeviceKeyLoginFinish)
 	s.mux.HandleFunc("POST /api/v1/device-keys/enroll/begin", s.requireAdmin(s.handleDeviceKeyEnrollBegin))
 	s.mux.HandleFunc("POST /api/v1/device-keys/enroll/finish", s.requireAdmin(s.handleDeviceKeyEnrollFinish))
 	s.mux.HandleFunc("POST /api/v1/device-keys/assert/begin", s.requireAdmin(s.handleDeviceKeyAssertBegin))

@@ -1,4 +1,4 @@
-VERSION ?= 0.2.0
+VERSION ?= 0.2.2
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 DIST := dist
 CLI_DIR := $(DIST)/cli

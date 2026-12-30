@@ -22,7 +22,7 @@ type deviceKeyChallenge struct {
 	userID       string
 	slotID       string
 	challengeB64 string
-	purpose      string // "enroll" | "assert"
+	purpose      string // "enroll" | "assert" | "login"
 	expiresAt    time.Time
 }
 
@@ -305,6 +305,127 @@ func (s *Server) handleDeviceKeyAssertFinish(w http.ResponseWriter, r *http.Requ
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"key_slot": slot,
+	})
+}
+
+// --- 2b. Passwordless Android Hardware Biometric Sign-In (ECDSA P-256 Challenge-Response) ---
+
+func (s *Server) handleDeviceKeyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if !s.allowRate("devlogin:"+ip, 15, 5*time.Minute) {
+		writeError(w, http.StatusTooManyRequests, "too many device sign-in attempts; try again shortly")
+		return
+	}
+	var req struct {
+		SlotID string `json:"slot_id"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil || strings.TrimSpace(req.SlotID) == "" {
+		writeError(w, http.StatusBadRequest, "slot_id is required")
+		return
+	}
+	devKey, err := s.store.GetActiveAndroidDeviceKeyBySlotID(strings.TrimSpace(req.SlotID))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "enrolled Android device key not found or revoked")
+		return
+	}
+	challengeID, err := crypto.RandomToken(24)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create challenge")
+		return
+	}
+	rawChallenge, err := crypto.RandomToken(32)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate challenge")
+		return
+	}
+
+	s.devMu.Lock()
+	s.pruneExpiredDeviceStateLocked()
+	s.devChallenges[challengeID] = deviceKeyChallenge{
+		userID:       devKey.UserID,
+		slotID:       devKey.SlotID,
+		challengeB64: rawChallenge,
+		purpose:      "login",
+		expiresAt:    time.Now().Add(2 * time.Minute),
+	}
+	s.devMu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"challenge_id":  challengeID,
+		"challenge_b64": rawChallenge,
+	})
+}
+
+func (s *Server) handleDeviceKeyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if !s.allowRate("devlogin:"+ip, 15, 5*time.Minute) {
+		writeError(w, http.StatusTooManyRequests, "too many device sign-in attempts; try again shortly")
+		return
+	}
+	var req struct {
+		ChallengeID  string `json:"challenge_id"`
+		SlotID       string `json:"slot_id"`
+		SignatureB64 string `json:"signature_b64"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid device login payload")
+		return
+	}
+
+	s.devMu.Lock()
+	ch, ok := s.devChallenges[req.ChallengeID]
+	delete(s.devChallenges, req.ChallengeID)
+	s.devMu.Unlock()
+	if !ok || ch.slotID != req.SlotID || ch.purpose != "login" || time.Now().After(ch.expiresAt) {
+		writeError(w, http.StatusBadRequest, "device sign-in challenge expired or invalid")
+		return
+	}
+
+	devKey, err := s.store.GetActiveAndroidDeviceKey(req.SlotID, ch.userID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "enrolled Android device key revoked or not found")
+		return
+	}
+	prof, err := s.store.GetUserProfile(devKey.UserID)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "user account not found")
+		return
+	}
+	pub, _, err := parseP256SPKIPublicKey(devKey.PubKeySPKIB64)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "corrupted device public key")
+		return
+	}
+
+	msg := fmt.Sprintf("evlt-v1-device-login:%s:%s", ch.challengeB64, req.SlotID)
+	if err := verifyP256Signature(pub, msg, req.SignatureB64); err != nil {
+		s.store.LogAudit(prof.Username, "auth.android_login_failed", "key_slot", req.SlotID, devKey.Label, err.Error(), ip)
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	tok, exp, err := s.store.CreateSession(prof.ID, prof.Username, 12*time.Hour)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create session")
+		return
+	}
+	s.setSessionCookie(w, tok, exp)
+	s.store.TouchAndroidDeviceKeyUsed(req.SlotID)
+
+	hwTier := "TEE Keystore"
+	if devKey.StrongBoxBacked {
+		hwTier = "StrongBox HSM"
+	}
+	s.store.LogAudit(prof.Username, "auth.android_device_login", "key_slot", req.SlotID, devKey.Label,
+		fmt.Sprintf("Passwordless biometric sign-in via %s (%s)", hwTier, devKey.DeviceModel), ip)
+
+	slot, _ := s.store.GetKeySlot(req.SlotID)
+	vs, _ := s.store.GetVaultState()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"username": prof.Username,
+		"user":     prof,
+		"key_slot": slot,
+		"vault":    vs,
 	})
 }
 
