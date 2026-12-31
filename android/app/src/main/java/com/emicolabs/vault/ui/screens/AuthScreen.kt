@@ -1,6 +1,7 @@
 package com.emicolabs.vault.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.emicolabs.vault.R
 import com.emicolabs.vault.crypto.shortFingerprint
 import com.emicolabs.vault.network.TlsProbeResult
 import com.emicolabs.vault.state.ThemeMode
@@ -108,19 +113,19 @@ fun AuthScreen(
 
             // Brand emblem
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = if (c.isDark) c.subtleBg else c.primaryBtnBg,
-                border = if (c.isDark) BorderStroke(1.dp, c.border) else null,
-                modifier = Modifier.size(58.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = androidx.compose.ui.graphics.Color(0xFF1E1C44),
+                border = BorderStroke(1.dp, c.border),
+                modifier = Modifier.size(72.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = if (c.isDark) c.textPrimary else c.primaryBtnText,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
+                Image(
+                    painter = painterResource(id = R.drawable.vault_brand_icon),
+                    contentDescription = "Vault Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(20.dp)),
+                )
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

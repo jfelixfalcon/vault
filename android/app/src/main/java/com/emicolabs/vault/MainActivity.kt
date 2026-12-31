@@ -7,6 +7,7 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,7 +56,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -491,17 +495,18 @@ private fun MainVaultScaffold(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (c.isDark) c.subtleBg else c.primaryBtnBg,
-                            modifier = Modifier.size(32.dp),
+                            color = androidx.compose.ui.graphics.Color(0xFF1E1C44),
+                            border = BorderStroke(1.dp, c.border),
+                            modifier = Modifier.size(34.dp),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Shield,
-                                    contentDescription = null,
-                                    tint = if (c.isDark) c.textPrimary else c.primaryBtnText,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            Image(
+                                painter = painterResource(id = R.drawable.vault_brand_icon),
+                                contentDescription = "Vault Logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp)),
+                            )
                         }
                         Column {
                             Text("Vault", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
