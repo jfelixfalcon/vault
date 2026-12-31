@@ -61,7 +61,9 @@ func (s *Server) loadWAUser(userID string) (*waUser, error) {
 	if err != nil {
 		return nil, err
 	}
-	recs, err := s.store.ListActiveWebAuthnCredentials(userID)
+	// Vault is a single-vault system: any authenticated Vault administrator (local or OIDC)
+	// can unlock with any active YubiKey enrolled on this vault.
+	recs, err := s.store.ListAllActiveWebAuthnCredentials()
 	if err != nil {
 		return nil, err
 	}

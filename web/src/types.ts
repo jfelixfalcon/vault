@@ -2,6 +2,10 @@ export interface UserProfile {
   id: string;
   username: string;
   display_name: string;
+  email?: string;
+  picture_url?: string;
+  auth_provider?: string;
+  hosted_domain?: string;
   role: string;
   created_at: string;
   last_login_at?: string | null;
@@ -14,7 +18,46 @@ export interface AuthStatus {
   user?: UserProfile | null;
   vault_initialized: boolean;
   has_yubikeys: boolean;
+  has_android_keys?: boolean;
   require_yubikey_login: boolean;
+  oidc_enabled?: boolean;
+  oidc_provider_name?: string;
+  disable_local_login?: boolean;
+}
+
+export interface OIDCConfigView {
+  enabled: boolean;
+  provider_name: string;
+  issuer_url: string;
+  client_id: string;
+  has_client_secret: boolean;
+  redirect_url: string;
+  computed_redirect_url: string;
+  scopes: string[];
+  allowed_emails: string[];
+  allowed_domains: string[];
+  disable_local_login: boolean;
+}
+
+export interface OIDCConfigUpdate {
+  enabled: boolean;
+  provider_name: string;
+  issuer_url: string;
+  client_id: string;
+  client_secret?: string;
+  redirect_url: string;
+  scopes: string[];
+  allowed_emails: string[];
+  allowed_domains: string[];
+  disable_local_login: boolean;
+}
+
+export interface OIDCDiscoveryResult {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  jwks_uri: string;
+  userinfo_endpoint: string;
 }
 
 export type KeySlotType =

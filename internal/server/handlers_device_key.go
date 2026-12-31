@@ -225,7 +225,7 @@ func (s *Server) handleDeviceKeyAssertBegin(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "slot_id is required")
 		return
 	}
-	if _, err := s.store.GetActiveAndroidDeviceKey(req.SlotID, userID); err != nil {
+	if _, err := s.store.GetActiveAndroidDeviceKeyBySlotID(req.SlotID); err != nil {
 		writeError(w, http.StatusNotFound, "active Android device key not found (may have been revoked)")
 		return
 	}
@@ -277,7 +277,7 @@ func (s *Server) handleDeviceKeyAssertFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	devKey, err := s.store.GetActiveAndroidDeviceKey(req.SlotID, userID)
+	devKey, err := s.store.GetActiveAndroidDeviceKeyBySlotID(req.SlotID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "Android device key revoked or not found")
 		return
@@ -494,12 +494,12 @@ func (s *Server) handleRemoteUnlockCreate(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func (s *Server) handleRemoteUnlockListPending(w http.ResponseWriter, r *http.Request, userID, _ string) {
+func (s *Server) handleRemoteUnlockListPending(w http.ResponseWriter, r *http.Request, _, _ string) {
 	s.devMu.Lock()
 	s.pruneExpiredDeviceStateLocked()
 	out := make([]map[string]any, 0)
 	for _, req := range s.remoteUnlocks {
-		if req.userID == userID && req.status == "pending" {
+		if req.status == "pending" {
 			out = append(out, map[string]any{
 				"request_id":          req.requestID,
 				"challenge_b64":       req.challengeB64,
@@ -519,14 +519,14 @@ func (s *Server) handleRemoteUnlockListPending(w http.ResponseWriter, r *http.Re
 	})
 }
 
-func (s *Server) handleRemoteUnlockGet(w http.ResponseWriter, r *http.Request, userID, _ string) {
+func (s *Server) handleRemoteUnlockGet(w http.ResponseWriter, r *http.Request, _, _ string) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	claim := r.URL.Query().Get("claim") == "1"
 
 	s.devMu.Lock()
 	s.pruneExpiredDeviceStateLocked()
 	req, ok := s.remoteUnlocks[id]
-	if !ok || req.userID != userID {
+	if !ok {
 		s.devMu.Unlock()
 		writeError(w, http.StatusNotFound, "unlock request not found or expired")
 		return
@@ -584,7 +584,7 @@ func (s *Server) handleRemoteUnlockApprove(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	devKey, err := s.store.GetActiveAndroidDeviceKey(req.SlotID, userID)
+	devKey, err := s.store.GetActiveAndroidDeviceKeyBySlotID(req.SlotID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "enrolled Android device key not found or revoked")
 		return
@@ -598,7 +598,7 @@ func (s *Server) handleRemoteUnlockApprove(w http.ResponseWriter, r *http.Reques
 	s.devMu.Lock()
 	s.pruneExpiredDeviceStateLocked()
 	entry, ok := s.remoteUnlocks[id]
-	if !ok || entry.userID != userID || entry.status != "pending" {
+	if !ok || entry.status != "pending" {
 		s.devMu.Unlock()
 		writeError(w, http.StatusNotFound, "pending unlock request not found or expired")
 		return
@@ -633,11 +633,11 @@ func (s *Server) handleRemoteUnlockApprove(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
 }
 
-func (s *Server) handleRemoteUnlockDeny(w http.ResponseWriter, r *http.Request, userID, username string) {
+func (s *Server) handleRemoteUnlockDeny(w http.ResponseWriter, r *http.Request, _, username string) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	s.devMu.Lock()
 	entry, ok := s.remoteUnlocks[id]
-	if ok && entry.userID == userID {
+	if ok {
 		entry.status = "denied"
 	}
 	s.devMu.Unlock()

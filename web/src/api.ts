@@ -7,6 +7,9 @@ import type {
   EvltHeader,
   KeySlot,
   KeySlotRecord,
+  OIDCConfigUpdate,
+  OIDCConfigView,
+  OIDCDiscoveryResult,
   RemoteUnlockCreateResponse,
   RemoteUnlockStatusResponse,
   ServerInfo,
@@ -60,6 +63,21 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ current_password, new_password }),
+    }),
+
+  // OIDC SSO
+  getOIDCConfig: () => request<OIDCConfigView>('/api/v1/oidc/config'),
+  updateOIDCConfig: (payload: OIDCConfigUpdate) =>
+    request<OIDCConfigView>('/api/v1/oidc/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  testOIDCDiscovery: (issuer_url: string) =>
+    request<OIDCDiscoveryResult>('/api/v1/oidc/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issuer_url }),
     }),
 
   // WebAuthn / YubiKey

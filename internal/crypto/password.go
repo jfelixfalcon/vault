@@ -77,6 +77,15 @@ func RandomToken(nBytes int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// RandomHex returns a lowercase hex random string of nBytes entropy.
+func RandomHex(nBytes int) (string, error) {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
 // SHA256Hex returns the lowercase hex SHA-256 digest of s.
 func SHA256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"vault/internal/certutil"
+	"vault/internal/crypto"
 	"vault/internal/server"
 	"vault/internal/store"
 	"vault/web"
@@ -61,6 +62,11 @@ func main() {
 		log.Fatalf("open database: %v", err)
 	}
 	defer st.Close()
+
+	secretBox, err := crypto.LoadOrCreateSecretBox(filepath.Join(*dataDir, "secrets.key"))
+	if err != nil {
+		log.Fatalf("initialize secrets encryption key: %v", err)
+	}
 
 	// Optional non-interactive admin bootstrap via environment variable.
 	if bootPass := os.Getenv("VAULT_ADMIN_PASSWORD"); bootPass != "" {
@@ -112,6 +118,7 @@ func main() {
 		CLIDir:         *cliDir,
 		AndroidDir:     *androidDir,
 		WebFS:          webFS,
+		SecretBox:      secretBox,
 	})
 	if err != nil {
 		log.Fatalf("initialize vault server: %v", err)

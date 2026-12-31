@@ -706,3 +706,99 @@ func TestAndroidDeviceKeyEnrollAssertAndRemoteECDHUnlock(t *testing.T) {
 		t.Fatalf("expected revoked key login to fail 404, got %d", afterRevLoginRR.Code)
 	}
 }
+
+func TestOIDCConfigEncryptionDisableLocalAndCrossIdentityUnlock(t *testing.T) {
+	srv, st, _ := newTestServer(t)
+	h := srv.Handler()
+
+	// 1. Setup initial local admin
+	rr := doJSON(t, h, http.MethodPost, "/api/v1/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "SuperSecurePassword123!",
+	}, nil)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("setup failed: %d %s", rr.Code, rr.Body.String())
+	}
+	adminCookies := rr.Result().Cookies()
+
+	// 2. Fail-closed validation: enabling OIDC without allowlist MUST fail 400
+	badCfg := doJSON(t, h, http.MethodPut, "/api/v1/oidc/config", map[string]any{
+		"enabled":       true,
+		"provider_name": "Google",
+		"issuer_url":    "https://accounts.google.com",
+		"client_id":     "cid-123",
+		"client_secret": "super-secret-xyz",
+	}, adminCookies)
+	if badCfg.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty allowlist, got %d: %s", badCfg.Code, badCfg.Body.String())
+	}
+
+	// 3. Save valid OIDC config with disable_local_login = true
+	saveRR := doJSON(t, h, http.MethodPut, "/api/v1/oidc/config", map[string]any{
+		"enabled":             true,
+		"provider_name":       "Google",
+		"issuer_url":          "https://accounts.google.com",
+		"client_id":           "cid-123.apps.googleusercontent.com",
+		"client_secret":       "GOCSPX-top-secret-client-value",
+		"allowed_emails":      []string{"owner@emicolabs.com"},
+		"disable_local_login": true,
+	}, adminCookies)
+	if saveRR.Code != http.StatusOK {
+		t.Fatalf("save OIDC failed (%d): %s", saveRR.Code, saveRR.Body.String())
+	}
+	if bytes.Contains(saveRR.Body.Bytes(), []byte("GOCSPX-top-secret-client-value")) {
+		t.Fatalf("SECURITY FAILURE: plaintext OIDC client secret leaked in GET/PUT response!")
+	}
+	// Verify stored secret in SQLite is AES-GCM encrypted (not plaintext)
+	rawEnc, err := st.GetSetting("oidc_client_secret_enc")
+	if err != nil || !bytes.HasPrefix([]byte(rawEnc), []byte("enc:v1:")) || bytes.Contains([]byte(rawEnc), []byte("GOCSPX")) {
+		t.Fatalf("expected enc:v1: encrypted client secret in SQLite, got %q (err=%v)", rawEnc, err)
+	}
+
+	// 4. Verify /api/v1/auth/status advertises OIDC & disable_local_login
+	stRR := doJSON(t, h, http.MethodGet, "/api/v1/auth/status", nil, nil)
+	var authSt struct {
+		OIDCEnabled       bool   `json:"oidc_enabled"`
+		OIDCProviderName  string `json:"oidc_provider_name"`
+		DisableLocalLogin bool   `json:"disable_local_login"`
+	}
+	_ = json.Unmarshal(stRR.Body.Bytes(), &authSt)
+	if !authSt.OIDCEnabled || authSt.OIDCProviderName != "Google" || !authSt.DisableLocalLogin {
+		t.Fatalf("unexpected auth status: %+v", authSt)
+	}
+
+	// 5. Verify local password login is rejected 403 when disable_local_login is true
+	localLogin := doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"username": "admin",
+		"password": "SuperSecurePassword123!",
+	}, nil)
+	if localLogin.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when disable_local_login=true, got %d", localLogin.Code)
+	}
+
+	// 6. Verify OIDC user session can create a desktop remote unlock request that the local admin's Android app sees!
+	oidcProf, err := st.UpsertOIDCUser("owner@emicolabs.com", "Felix", "https://lh3.googleusercontent.com/avatar.png", "Google", "emicolabs.com", "sub-999")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oidcTok, exp, err := st.CreateSession(oidcProf.ID, oidcProf.Username, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oidcCookies := []*http.Cookie{{Name: sessionCookieName, Value: oidcTok, Expires: exp}}
+
+	desktopPriv, _ := ecdh.P256().GenerateKey(rand.Reader)
+	desktopPubDER, _ := x509.MarshalPKIXPublicKey(desktopPriv.PublicKey())
+	reqRR := doJSON(t, h, http.MethodPost, "/api/v1/device-unlock/request", map[string]string{
+		"desktop_pub_spki_b64": base64.StdEncoding.EncodeToString(desktopPubDER),
+		"client_label":         "Chrome (OIDC)",
+	}, oidcCookies)
+	if reqRR.Code != http.StatusCreated {
+		t.Fatalf("OIDC desktop remote unlock request failed (%d): %s", reqRR.Code, reqRR.Body.String())
+	}
+	// Local admin session (Android phone) MUST immediately see the OIDC desktop unlock request!
+	pendRR := doJSON(t, h, http.MethodGet, "/api/v1/device-unlock/pending", nil, adminCookies)
+	if pendRR.Code != http.StatusOK || !bytes.Contains(pendRR.Body.Bytes(), []byte("Chrome (OIDC)")) {
+		t.Fatalf("expected Android admin session to see OIDC desktop unlock request, got %d: %s", pendRR.Code, pendRR.Body.String())
+	}
+}

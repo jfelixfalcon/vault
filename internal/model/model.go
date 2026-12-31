@@ -8,12 +8,45 @@ import (
 
 // UserProfile represents the authenticated administrator account.
 type UserProfile struct {
-	ID          string     `json:"id"`
-	Username    string     `json:"username"`
-	DisplayName string     `json:"display_name"`
-	Role        string     `json:"role"`
-	CreatedAt   time.Time  `json:"created_at"`
-	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	ID           string     `json:"id"`
+	Username     string     `json:"username"`
+	DisplayName  string     `json:"display_name"`
+	Email        string     `json:"email,omitempty"`
+	PictureURL   string     `json:"picture_url,omitempty"`
+	AuthProvider string     `json:"auth_provider,omitempty"`
+	HostedDomain string     `json:"hosted_domain,omitempty"`
+	Role         string     `json:"role"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
+}
+
+// OIDCConfig stores OIDC Single Sign-On provider settings (client secret encrypted at rest).
+type OIDCConfig struct {
+	Enabled           bool     `json:"enabled"`
+	ProviderName      string   `json:"provider_name"`
+	IssuerURL         string   `json:"issuer_url"`
+	ClientID          string   `json:"client_id"`
+	ClientSecret      string   `json:"client_secret,omitempty"`
+	RedirectURL       string   `json:"redirect_url"`
+	Scopes            []string `json:"scopes"`
+	AllowedEmails     []string `json:"allowed_emails"`
+	AllowedDomains    []string `json:"allowed_domains"`
+	DisableLocalLogin bool     `json:"disable_local_login"`
+}
+
+// OIDCConfigView is the redacted representation returned to the Settings UI (never exposes client secret).
+type OIDCConfigView struct {
+	Enabled             bool     `json:"enabled"`
+	ProviderName        string   `json:"provider_name"`
+	IssuerURL           string   `json:"issuer_url"`
+	ClientID            string   `json:"client_id"`
+	HasClientSecret     bool     `json:"has_client_secret"`
+	RedirectURL         string   `json:"redirect_url"`
+	ComputedRedirectURL string   `json:"computed_redirect_url"`
+	Scopes              []string `json:"scopes"`
+	AllowedEmails       []string `json:"allowed_emails"`
+	AllowedDomains      []string `json:"allowed_domains"`
+	DisableLocalLogin   bool     `json:"disable_local_login"`
 }
 
 // VaultState describes the initialized zero-knowledge vault parameters (never holds VMK).

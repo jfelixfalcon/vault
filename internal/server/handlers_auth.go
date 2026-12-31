@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"vault/internal/auth"
 	"vault/internal/crypto"
 	"vault/internal/evlt"
 	"vault/internal/store"
@@ -45,6 +46,9 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	oidcCfg, _ := s.store.LoadOIDCConfig(s.secretBox)
+	oidcNorm := auth.NormalizeOIDCConfig(oidcCfg)
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"setup_required":        !hasUsers,
 		"authenticated":         authenticated,
@@ -54,6 +58,9 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"has_yubikeys":          hasYubiKey,
 		"has_android_keys":      hasAndroidKey,
 		"require_yubikey_login": vs != nil && vs.RequireYubiKeyLogin && hasYubiKey,
+		"oidc_enabled":          oidcCfg.Enabled,
+		"oidc_provider_name":    oidcNorm.ProviderName,
+		"disable_local_login":   oidcCfg.Enabled && oidcCfg.DisableLocalLogin,
 	})
 }
 
@@ -120,6 +127,10 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if !s.allowRate("login:"+ip, 10, 5*time.Minute) {
 		writeError(w, http.StatusTooManyRequests, "too many login attempts; try again in a few minutes")
+		return
+	}
+	if oidcCfg, err := s.store.LoadOIDCConfig(s.secretBox); err == nil && oidcCfg.Enabled && oidcCfg.DisableLocalLogin {
+		writeError(w, http.StatusForbidden, "local password login is disabled; sign in with OIDC")
 		return
 	}
 
@@ -192,7 +203,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   s.cfg.TLSEnabled,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
@@ -234,6 +245,6 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expires t
 		Expires:  expires,
 		HttpOnly: true,
 		Secure:   s.cfg.TLSEnabled,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 }

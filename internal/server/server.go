@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"vault/internal/crypto"
 	"vault/internal/store"
 )
 
@@ -37,6 +38,8 @@ type Config struct {
 	CLIDir         string
 	AndroidDir     string
 	WebFS          fs.FS
+	SecretBox      *crypto.SecretBox
+	OIDCHTTPClient *http.Client
 }
 
 type rateWindow struct {
@@ -77,9 +80,10 @@ type uploadSession struct {
 
 // Server wires HTTP routes, security middleware, WebAuthn FIDO2, chunked ciphertext storage, SSE, and SPA.
 type Server struct {
-	store *store.Store
-	cfg   Config
-	mux   *http.ServeMux
+	store     *store.Store
+	cfg       Config
+	secretBox *crypto.SecretBox
+	mux       *http.ServeMux
 
 	sseMu      sync.RWMutex
 	sseClients map[chan string]struct{}
@@ -107,9 +111,18 @@ func New(st *store.Store, cfg Config) (*Server, error) {
 	if err := os.MkdirAll(cfg.StorageDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create storage dir: %w", err)
 	}
+	box := cfg.SecretBox
+	if box == nil {
+		var err error
+		box, err = crypto.NewEphemeralSecretBox()
+		if err != nil {
+			return nil, fmt.Errorf("init secret box: %w", err)
+		}
+	}
 	s := &Server{
 		store:         st,
 		cfg:           cfg,
+		secretBox:     box,
 		mux:           http.NewServeMux(),
 		sseClients:    make(map[chan string]struct{}),
 		rateState:     make(map[string]*rateWindow),
@@ -142,6 +155,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAdmin(s.handleChangePassword))
+
+	// OIDC Single Sign-On (Authorization Code + PKCE S256)
+	s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
+	s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
+	s.mux.HandleFunc("GET /api/v1/oidc/config", s.requireAdmin(s.handleGetOIDCConfig))
+	s.mux.HandleFunc("PUT /api/v1/oidc/config", s.requireAdmin(s.handleUpdateOIDCConfig))
+	s.mux.HandleFunc("POST /api/v1/oidc/test", s.requireAdmin(s.handleTestOIDCDiscovery))
 
 	// WebAuthn / YubiKey FIDO2 endpoints
 	s.mux.HandleFunc("POST /api/v1/webauthn/login/begin", s.handleWebAuthnLoginBegin)
@@ -208,7 +228,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		if !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/downloads/") {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 		}
 		if s.cfg.TLSEnabled {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")

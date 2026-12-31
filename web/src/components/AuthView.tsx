@@ -1,14 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Lock, AlertCircle, KeyRound, Usb, Loader2 } from 'lucide-react';
 import { api } from '../api';
 import { loginWithYubiKey } from '../crypto/webauthn';
 import type { ThemeMode } from '../theme';
 import type { UserProfile } from '../types';
 import { ThemeToggle } from './ThemeToggle';
+import { GoogleBadgeIcon } from './UserAvatar';
 
 interface AuthViewProps {
   setupRequired: boolean;
   hasYubiKeys: boolean;
+  oidcEnabled: boolean;
+  oidcProviderName: string;
+  disableLocalLogin: boolean;
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   onAuthenticated: (username: string, user?: UserProfile | null) => void;
@@ -17,6 +21,9 @@ interface AuthViewProps {
 export function AuthView({
   setupRequired,
   hasYubiKeys,
+  oidcEnabled,
+  oidcProviderName,
+  disableLocalLogin,
   theme,
   onThemeChange,
   onAuthenticated,
@@ -28,6 +35,20 @@ export function AuthView({
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [ykLoading, setYkLoading] = useState(false);
+
+  // Surface any OIDC callback error returned via ?auth_error=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authErr = params.get('auth_error');
+    if (authErr) {
+      setError(authErr);
+      params.delete('auth_error');
+      const next = params.toString()
+        ? `${window.location.pathname}?${params.toString()}`
+        : window.location.pathname;
+      window.history.replaceState({}, '', next);
+    }
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -77,6 +98,11 @@ export function AuthView({
       setYkLoading(false);
     }
   }
+
+  const isGoogle = oidcProviderName.toLowerCase().includes('google');
+  const showOidcButton = oidcEnabled && !setupRequired;
+  const showYubiKeyButton = hasYubiKeys && !setupRequired;
+  const showLocalForm = !disableLocalLogin || setupRequired;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-white to-indigo-50/40 dark:from-neutral-950 dark:via-neutral-950 dark:to-neutral-900 p-6 relative">
@@ -148,100 +174,126 @@ export function AuthView({
             </div>
           ) : (
             <>
-              {!setupRequired && hasYubiKeys && (
-                <>
-                  <button
-                    type="button"
-                    disabled={ykLoading}
-                    onClick={() => triggerYubiKeyAuth()}
-                    className="w-full flex items-center justify-center gap-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-slate-50 dark:hover:bg-neutral-700/80 text-slate-800 dark:text-neutral-100 font-medium text-sm py-2.5 px-4 shadow-2xs transition cursor-pointer"
-                  >
-                    {ykLoading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Usb className="w-4 h-4 text-indigo-600 dark:text-neutral-300" />
-                    )}
-                    {ykLoading ? 'Touch your YubiKey...' : 'Sign in with YubiKey (FIDO2)'}
-                  </button>
+              {(showOidcButton || showYubiKeyButton) && (
+                <div className="space-y-2.5">
+                  {showOidcButton && (
+                    <a
+                      href="/api/v1/auth/oidc/login"
+                      className="w-full flex items-center justify-center gap-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-neutral-100 dark:hover:bg-white text-white dark:text-neutral-950 font-medium text-sm py-2.5 px-4 shadow-sm transition"
+                    >
+                      {isGoogle ? (
+                        <span className="w-5 h-5 rounded-full bg-white flex items-center justify-center shrink-0">
+                          <GoogleBadgeIcon className="w-3.5 h-3.5" />
+                        </span>
+                      ) : (
+                        <KeyRound className="w-4 h-4 shrink-0" />
+                      )}
+                      Sign in with {oidcProviderName || 'OIDC SSO'}
+                    </a>
+                  )}
 
-                  <div className="relative flex items-center py-0.5">
-                    <div className="flex-grow border-t border-slate-200 dark:border-neutral-800" />
-                    <span className="shrink mx-3 text-[11px] uppercase tracking-wider text-slate-400 dark:text-neutral-500">
-                      or account password
-                    </span>
-                    <div className="flex-grow border-t border-slate-200 dark:border-neutral-800" />
-                  </div>
-                </>
+                  {showYubiKeyButton && (
+                    <button
+                      type="button"
+                      disabled={ykLoading}
+                      onClick={() => triggerYubiKeyAuth()}
+                      className="w-full flex items-center justify-center gap-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-slate-50 dark:hover:bg-neutral-700/80 text-slate-800 dark:text-neutral-100 font-medium text-sm py-2.5 px-4 shadow-2xs transition cursor-pointer"
+                    >
+                      {ykLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Usb className="w-4 h-4 text-indigo-600 dark:text-neutral-300" />
+                      )}
+                      {ykLoading ? 'Touch your YubiKey...' : 'Sign in with YubiKey (FIDO2)'}
+                    </button>
+                  )}
+                </div>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-neutral-400 mb-1.5">
-                    Username
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50/50 dark:bg-neutral-800/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-neutral-100 focus:bg-white dark:focus:bg-neutral-800 focus:border-indigo-500 dark:focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-neutral-700/50 transition"
-                    placeholder="admin"
-                  />
+              {(showOidcButton || showYubiKeyButton) && showLocalForm && (
+                <div className="relative flex items-center py-0.5">
+                  <div className="flex-grow border-t border-slate-200 dark:border-neutral-800" />
+                  <span className="shrink mx-3 text-[11px] uppercase tracking-wider text-slate-400 dark:text-neutral-500">
+                    or account password
+                  </span>
+                  <div className="flex-grow border-t border-slate-200 dark:border-neutral-800" />
                 </div>
+              )}
 
-                <div>
-                  <label className="block text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-neutral-400 mb-1.5">
-                    Password
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={setupRequired ? 10 : 1}
-                    autoComplete={setupRequired ? 'new-password' : 'current-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50/50 dark:bg-neutral-800/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-neutral-100 focus:bg-white dark:focus:bg-neutral-800 focus:border-indigo-500 dark:focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-neutral-700/50 transition"
-                    placeholder={setupRequired ? 'At least 10 characters' : '••••••••••••'}
-                  />
-                </div>
-
-                {setupRequired && (
+              {showLocalForm && (
+                <form onSubmit={handleSubmit} className="space-y-4">
                   <div>
                     <label className="block text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-neutral-400 mb-1.5">
-                      Confirm Password
+                      Username
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50/50 dark:bg-neutral-800/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-neutral-100 focus:bg-white dark:focus:bg-neutral-800 focus:border-indigo-500 dark:focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-neutral-700/50 transition"
+                      placeholder="admin"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-neutral-400 mb-1.5">
+                      Password
                     </label>
                     <input
                       type="password"
                       required
-                      minLength={10}
-                      autoComplete="new-password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      minLength={setupRequired ? 10 : 1}
+                      autoComplete={setupRequired ? 'new-password' : 'current-password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
                       className="w-full rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50/50 dark:bg-neutral-800/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-neutral-100 focus:bg-white dark:focus:bg-neutral-800 focus:border-indigo-500 dark:focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-neutral-700/50 transition"
-                      placeholder="Repeat password"
+                      placeholder={setupRequired ? 'At least 10 characters' : '••••••••'}
                     />
                   </div>
-                )}
 
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-neutral-100 dark:hover:bg-white disabled:opacity-60 text-white dark:text-neutral-950 font-medium text-sm py-2.5 px-4 shadow-sm transition cursor-pointer"
-                >
-                  <Lock className="w-4 h-4" />
-                  {loading
-                    ? 'Please wait...'
-                    : setupRequired
-                      ? 'Create Vault Administrator'
-                      : 'Sign In'}
-                </button>
-              </form>
+                  {setupRequired && (
+                    <div>
+                      <label className="block text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-neutral-400 mb-1.5">
+                        Confirm Password
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={10}
+                        autoComplete="new-password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50/50 dark:bg-neutral-800/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-neutral-100 focus:bg-white dark:focus:bg-neutral-800 focus:border-indigo-500 dark:focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-neutral-700/50 transition"
+                        placeholder="Repeat password"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className={`w-full flex items-center justify-center gap-2 rounded-xl font-medium text-sm py-2.5 px-4 shadow-sm transition cursor-pointer disabled:opacity-60 ${
+                      showOidcButton
+                        ? 'border border-slate-200 dark:border-neutral-700 bg-slate-900 hover:bg-slate-800 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-white'
+                        : 'bg-indigo-600 hover:bg-indigo-700 dark:bg-neutral-100 dark:hover:bg-white text-white dark:text-neutral-950'
+                    }`}
+                  >
+                    <Lock className="w-4 h-4" />
+                    {loading
+                      ? 'Please wait...'
+                      : setupRequired
+                        ? 'Create Vault Administrator'
+                        : 'Sign In'}
+                  </button>
+                </form>
+              )}
             </>
           )}
 
           <p className="text-xs text-center text-slate-400 dark:text-neutral-500">
-            Zero-Knowledge E2EE · AES-256-GCM-STREAM · FIDO2 PRF · Argon2id
+            Zero-Knowledge E2EE · OIDC PKCE · AES-256-GCM-STREAM · YubiKey &amp; Android HSM
           </p>
         </div>
       </div>

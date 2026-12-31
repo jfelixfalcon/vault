@@ -238,6 +238,9 @@ export default function App() {
       <AuthView
         setupRequired={auth.setup_required}
         hasYubiKeys={auth.has_yubikeys}
+        oidcEnabled={Boolean(auth.oidc_enabled)}
+        oidcProviderName={auth.oidc_provider_name || 'OIDC SSO'}
+        disableLocalLogin={Boolean(auth.disable_local_login)}
         theme={theme}
         onThemeChange={setTheme}
         onAuthenticated={(username, user) =>

@@ -210,7 +210,46 @@ func (s *Store) migrate() error {
 			return err
 		}
 	}
+
+	// Idempotent migrations for OIDC enterprise user profile columns on existing Vault DBs.
+	userCols := []struct {
+		name string
+		ddl  string
+	}{
+		{"email", "TEXT NOT NULL DEFAULT ''"},
+		{"picture_url", "TEXT NOT NULL DEFAULT ''"},
+		{"auth_provider", "TEXT NOT NULL DEFAULT 'local'"},
+		{"hosted_domain", "TEXT NOT NULL DEFAULT ''"},
+		{"oidc_subject", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, col := range userCols {
+		if err := s.addColumnIfMissing("users", col.name, col.ddl); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func (s *Store) addColumnIfMissing(table, col, ddl string) error {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if strings.EqualFold(name, col) {
+			return nil
+		}
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, col, ddl))
+	return err
 }
 
 // --- Settings ---
@@ -327,14 +366,20 @@ func (s *Store) GetUserProfile(userID string) (*model.UserProfile, error) {
 	var createdAt string
 	var lastLogin sql.NullString
 	err := s.db.QueryRow(
-		`SELECT id, username, display_name, role, created_at, last_login_at FROM users WHERE id = ?`,
+		`SELECT id, username, display_name, email, picture_url, auth_provider, hosted_domain, role, created_at, last_login_at FROM users WHERE id = ?`,
 		userID,
-	).Scan(&p.ID, &p.Username, &p.DisplayName, &p.Role, &createdAt, &lastLogin)
+	).Scan(&p.ID, &p.Username, &p.DisplayName, &p.Email, &p.PictureURL, &p.AuthProvider, &p.HostedDomain, &p.Role, &createdAt, &lastLogin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if p.DisplayName == "" {
+		p.DisplayName = p.Username
+	}
+	if p.AuthProvider == "" {
+		p.AuthProvider = "local"
 	}
 	p.CreatedAt = parseTime(createdAt)
 	if lastLogin.Valid && lastLogin.String != "" {
@@ -342,6 +387,107 @@ func (s *Store) GetUserProfile(userID string) (*model.UserProfile, error) {
 		p.LastLoginAt = &t
 	}
 	return &p, nil
+}
+
+// UpsertOIDCUser creates or refreshes an OIDC administrator user profile with enterprise attributes.
+func (s *Store) UpsertOIDCUser(email, displayName, pictureURL, providerName, hostedDomain, subject string) (*model.UserProfile, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return nil, errors.New("email is required")
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = email
+	}
+	providerName = strings.TrimSpace(providerName)
+	if providerName == "" {
+		providerName = "OIDC"
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+
+	var id string
+	err := s.db.QueryRow(`SELECT id FROM users WHERE username = ? OR (oidc_subject != '' AND oidc_subject = ?)`, email, subject).Scan(&id)
+	if err == nil {
+		_, err = s.db.Exec(`
+			UPDATE users SET
+				username = ?,
+				display_name = ?,
+				email = ?,
+				picture_url = ?,
+				auth_provider = ?,
+				hosted_domain = ?,
+				oidc_subject = ?,
+				last_login_at = ?
+			WHERE id = ?`,
+			email, displayName, email, pictureURL, providerName, hostedDomain, subject, nowStr, id,
+		)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetUserProfile(id)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	id = uuid.NewString()
+	_, err = s.db.Exec(`
+		INSERT INTO users(id, username, display_name, password_hash, email, picture_url, auth_provider, hosted_domain, oidc_subject, role, created_at, last_login_at)
+		VALUES(?, ?, ?, '!oidc-no-local-password!', ?, ?, ?, ?, ?, 'Administrator', ?, ?)`,
+		id, email, displayName, email, pictureURL, providerName, hostedDomain, subject, nowStr, nowStr,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetUserProfile(id)
+}
+
+// LoadOIDCConfig loads and decrypts the persisted OIDC configuration from settings.
+func (s *Store) LoadOIDCConfig(box *crypto.SecretBox) (model.OIDCConfig, error) {
+	var cfg model.OIDCConfig
+	raw, err := s.GetSetting("oidc_config_json")
+	if errors.Is(err, ErrNotFound) || raw == "" {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return cfg, err
+	}
+	encSecret, err := s.GetSetting("oidc_client_secret_enc")
+	if err == nil && encSecret != "" && box != nil {
+		plain, derr := box.Decrypt(encSecret)
+		if derr != nil {
+			return cfg, fmt.Errorf("decrypt OIDC client secret: %w", derr)
+		}
+		cfg.ClientSecret = plain
+	}
+	return cfg, nil
+}
+
+// SaveOIDCConfig persists OIDC settings with the client secret encrypted via AES-256-GCM.
+func (s *Store) SaveOIDCConfig(cfg model.OIDCConfig, box *crypto.SecretBox) error {
+	secret := cfg.ClientSecret
+	cfgNoSecret := cfg
+	cfgNoSecret.ClientSecret = ""
+	raw, err := json.Marshal(cfgNoSecret)
+	if err != nil {
+		return err
+	}
+	if err := s.SetSetting("oidc_config_json", string(raw)); err != nil {
+		return err
+	}
+	if secret != "" && box != nil {
+		enc, err := box.Encrypt(secret)
+		if err != nil {
+			return fmt.Errorf("encrypt OIDC client secret: %w", err)
+		}
+		if err := s.SetSetting("oidc_client_secret_enc", enc); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) GetUserByUsername(username string) (*model.UserProfile, error) {
@@ -692,12 +838,20 @@ func (s *Store) SaveWebAuthnCredential(rec model.WebAuthnCredentialRecord) error
 }
 
 func (s *Store) ListActiveWebAuthnCredentials(userID string) ([]model.WebAuthnCredentialRecord, error) {
+	return s.listWebAuthnWhere(`user_id = ? AND revoked = 0`, userID)
+}
+
+func (s *Store) ListAllActiveWebAuthnCredentials() ([]model.WebAuthnCredentialRecord, error) {
+	return s.listWebAuthnWhere(`revoked = 0`)
+}
+
+func (s *Store) listWebAuthnWhere(where string, args ...any) ([]model.WebAuthnCredentialRecord, error) {
 	rows, err := s.db.Query(`
 		SELECT credential_id_b64, user_id, label, raw_cred_json, aaguid,
 		       transports_json, prf_supported, sign_count, created_at, last_used_at, revoked
 		FROM webauthn_credentials
-		WHERE user_id = ? AND revoked = 0
-		ORDER BY created_at DESC`, userID)
+		WHERE `+where+`
+		ORDER BY created_at DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
