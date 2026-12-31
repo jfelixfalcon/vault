@@ -495,7 +495,7 @@ private fun MainVaultScaffold(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = androidx.compose.ui.graphics.Color(0xFF1E1C44),
+                            color = androidx.compose.ui.graphics.Color(0xFF0A0C16),
                             border = BorderStroke(1.dp, c.border),
                             modifier = Modifier.size(34.dp),
                         ) {

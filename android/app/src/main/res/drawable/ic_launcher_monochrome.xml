@@ -3,38 +3,34 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Rounded armored vault door frame -->
+    <!-- Sleek rounded-square luxury safe door frame -->
     <path
         android:fillColor="@android:color/transparent"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.4"
+        android:strokeWidth="3.2"
         android:strokeLineJoin="round"
         android:pathData="M39,31 H69 A8,8 0 0,1 77,39 V69 A8,8 0 0,1 69,77 H39 A8,8 0 0,1 31,69 V39 A8,8 0 0,1 39,31 Z" />
-    <!-- Chunky left-edge hinges -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M29,40 H34 V47 H29 Z M29,61 H34 V68 H29 Z" />
-    <!-- Spoked vault spinner wheel -->
+    <!-- Precision outer dial ring -->
     <path
         android:fillColor="@android:color/transparent"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.8"
-        android:strokeLineCap="round"
-        android:pathData="M54,43 A11,11 0 1,0 54,65 A11,11 0 1,0 54,43 Z M54,38.5 V43 M54,65 V69.5 M38.5,54 H43 M65,54 H69.5 M43.2,43.2 L46.2,46.2 M43.2,64.8 L46.2,61.8 M64.8,64.8 L61.8,61.8" />
-    <!-- Center keyhole -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,50 A3,3 0 1,0 54,56 A3,3 0 1,0 54,50 Z M52.5,54.5 L51.8,59 H56.2 L55.5,54.5 Z" />
-    <!-- Jaunty hardware key silhouette -->
+        android:strokeWidth="2.6"
+        android:pathData="M54,40 A14,14 0 1,0 54,68 A14,14 0 1,0 54,40 Z" />
+    <!-- Precision inner dial ring -->
     <path
         android:fillColor="@android:color/transparent"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.8"
+        android:strokeWidth="2.2"
+        android:pathData="M54,47.5 A6.5,6.5 0 1,0 54,60.5 A6.5,6.5 0 1,0 54,47.5 Z" />
+    <!-- 3 sleek symmetrical radial vault spokes (0°, 120°, 240°) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.2"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M56.5,52.5 L67.5,45.5 M61,50 L62.5,52.6 M67.5,45.5 A4.2,4.2 0 1,0 74.5,41 A4.2,4.2 0 1,0 67.5,45.5 Z" />
-    <!-- Crisp 4-point sparkle -->
+        android:pathData="M54,37 V47.5 M48.4,57.2 L39.3,62.5 M59.6,57.2 L68.7,62.5" />
+    <!-- Core hub -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M62,36 L63.1,38.9 L66,40 L63.1,41.1 L62,44 L60.9,41.1 L58,40 L60.9,38.9 Z" />
+        android:pathData="M54,51.5 A2.5,2.5 0 1,0 54,56.5 A2.5,2.5 0 1,0 54,51.5 Z" />
 </vector>

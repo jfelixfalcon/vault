@@ -114,7 +114,7 @@ fun AuthScreen(
             // Brand emblem
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = androidx.compose.ui.graphics.Color(0xFF1E1C44),
+                color = androidx.compose.ui.graphics.Color(0xFF0A0C16),
                 border = BorderStroke(1.dp, c.border),
                 modifier = Modifier.size(72.dp),
             ) {
