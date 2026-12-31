@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, AlertCircle, KeyRound, ShieldCheck, Usb, Loader2 } from 'lucide-react';
+import { Lock, AlertCircle, KeyRound, Usb, Loader2 } from 'lucide-react';
 import { api } from '../api';
 import { loginWithYubiKey } from '../crypto/webauthn';
 import type { ThemeMode } from '../theme';
@@ -86,8 +86,12 @@ export function AuthView({
 
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-600 dark:bg-neutral-800 text-white dark:text-neutral-100 dark:border dark:border-neutral-700 shadow-lg shadow-indigo-500/20 dark:shadow-none mb-4">
-            <ShieldCheck className="w-7 h-7" />
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[#0a0c16] border border-slate-200/80 dark:border-neutral-700/80 overflow-hidden shadow-lg shadow-cyan-500/15 dark:shadow-violet-500/20 mb-4">
+            <img
+              src="/vault-logo.png"
+              alt="Vault"
+              className="w-full h-full object-cover"
+            />
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-neutral-100">
             Vault

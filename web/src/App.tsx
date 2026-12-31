@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ShieldCheck,
   LayoutDashboard,
   HardDrive,
   FileKey2,
@@ -284,8 +283,12 @@ export default function App() {
       <aside className="no-print w-full md:w-64 bg-white dark:bg-neutral-900 border-b md:border-b-0 md:border-r border-slate-200/80 dark:border-neutral-800 flex flex-col shrink-0">
         <div className="px-5 py-4 border-b border-slate-100 dark:border-neutral-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 dark:bg-neutral-800 text-white dark:text-neutral-100 dark:border dark:border-neutral-700 flex items-center justify-center shadow-sm shadow-indigo-500/20 dark:shadow-none">
-              <ShieldCheck className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-[#0a0c16] border border-slate-200/70 dark:border-neutral-700/80 overflow-hidden flex items-center justify-center shadow-sm shadow-cyan-500/15 dark:shadow-violet-500/15 shrink-0">
+              <img
+                src="/vault-logo.png"
+                alt="Vault"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div>
               <div className="text-sm font-semibold text-slate-900 dark:text-neutral-100 leading-tight">
